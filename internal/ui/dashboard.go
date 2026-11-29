@@ -15,8 +15,6 @@ type Dashboard struct {
 	window      *walk.MainWindow
 	ProfileView *ProfileView
 	lastState   domain.UIState
-
-	closePatch *WindowHidePatch
 }
 
 func NewDashboard(e *Engine) *Dashboard {
@@ -69,7 +67,11 @@ func (d *Dashboard) createWindow() {
 	}
 
 	disableGhostToolbar(d.window)
-	d.closePatch = ApplyHideOnClosePatch(d.window)
+	d.window.SetExitOnClose(false)
+	d.window.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		*canceled = true
+		d.window.Hide()
+	})
 	sys.CenterWindow(uintptr(d.window.Handle()))
 
 	if len(d.lastState.ProfileItems) > 0 || d.lastState.MixedPort != 0 {
@@ -88,10 +90,6 @@ func (d *Dashboard) UpdateState(state domain.UIState) {
 func (d *Dashboard) Dispose() {
 	if d.window == nil {
 		return
-	}
-	if d.closePatch != nil {
-		d.closePatch.Remove(d.window)
-		d.closePatch = nil
 	}
 	d.window.Dispose()
 	d.window = nil
