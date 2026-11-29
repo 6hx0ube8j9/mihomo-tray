@@ -1,5 +1,5 @@
 // Package ui provides User32 API bindings and Win32 message constants
-// required for thread-level message hooks, window subclassing, and styling.
+// required for thread-level message hooks and control styling.
 package ui
 
 import "syscall"
@@ -20,12 +20,11 @@ const (
 	bmSetStyle = 0x00F4
 	bmClick    = 0x00F5
 
-	// Session and subclassing messages
+	// Session messages
 	wmQueryEndSession = 0x0011
 	wmEndSession      = 0x0016
-	gwlpWndProc       = -4
 
-	// System parameters and message box flags
+	// Message box flags
 	mbSetForeground = 0x00010000
 	mbTopMost       = 0x00040000
 )
