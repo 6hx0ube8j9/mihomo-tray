@@ -221,12 +221,12 @@ func (m *Manager) launchBrowserMode(baseDir string, customEnabled bool, customPa
 		return m.openSystemBrowser(finalURL)
 	}
 
-	resolvedPath := browser.ResolvePath(customPath, baseDir)
-	if !browser.IsExecutable(resolvedPath, baseDir) {
+	info, ok := browser.Probe(customPath, baseDir)
+	if !ok {
 		return fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 	}
 
-	return m.openCustomBrowserTab(resolvedPath, finalURL)
+	return m.openCustomBrowserTab(info.Path, finalURL)
 }
 
 func (m *Manager) launchWebViewMode(cfg Config, finalURL string, launchGen uint64) error {
@@ -304,12 +304,12 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 
 func resolveAppBrowser(baseDir string, customEnabled bool, customPath string) (browserPath, dirName string, err error) {
 	if customEnabled {
-		resolvedPath := browser.ResolvePath(customPath, baseDir)
-		if !browser.IsExecutable(resolvedPath, baseDir) {
+		info, ok := browser.Probe(customPath, baseDir)
+		if !ok {
 			return "", "", fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 		}
-		if browser.IsChromium(resolvedPath, baseDir) {
-			return resolvedPath, browser.ResolveDataDir(customPath, baseDir), nil
+		if info.Family == browser.FamilyChromium {
+			return info.Path, browser.ResolveDataDir(customPath, baseDir), nil
 		}
 		slog.Warn("自定义浏览器不支持 App 模式，改用自动检测", "path", customPath)
 	}
