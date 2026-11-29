@@ -14,18 +14,13 @@ type EditorConfig struct {
 	Width         int
 	MinHeight     int
 	Widgets       []Widget
-	OnAccept      func(dlg *walk.Dialog) (bool, error)
+	OnAccept      func(dlg *walk.Dialog) bool
 	AcceptBtnText string
 	CancelBtnText string
 	OnReady       func(dlg *walk.Dialog)
 }
 
-type EditorResult struct {
-	Accepted bool
-	Error    error
-}
-
-func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
+func RunEditor(owner walk.Form, cfg EditorConfig) bool {
 	if cfg.AcceptBtnText == "" {
 		cfg.AcceptBtnText = "保存"
 	}
@@ -38,15 +33,10 @@ func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
 	var dlg *walk.Dialog
 	var acceptPB, cancelPB *walk.PushButton
 	var isAccepted bool
-	var processErr error
 
 	submit := func() {
-		if cfg.OnAccept != nil {
-			ok, err := cfg.OnAccept(dlg)
-			if !ok {
-				return
-			}
-			processErr = err
+		if cfg.OnAccept != nil && !cfg.OnAccept(dlg) {
+			return
 		}
 		isAccepted = true
 		dlg.Accept()
@@ -89,13 +79,14 @@ func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
 
 	if err != nil {
 		slog.Error("创建窗口失败", "title", cfg.Title, "err", err)
-		return EditorResult{Accepted: false, Error: err}
+		return false
 	}
 
 	if icon, iconErr := walk.NewIconFromResourceId(1); iconErr == nil {
 		_ = dlg.SetIcon(icon)
 	}
 
+	dlg.SetSuspended(true)
 	cleanupKeyFlow := SetupDialogKeyFlow(dlg, acceptPB, cancelPB)
 	defer func() {
 		cleanupKeyFlow()
@@ -103,10 +94,9 @@ func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
 	}()
 
 	if cfg.OnReady != nil {
-		dlg.SetSuspended(true)
 		cfg.OnReady(dlg)
-		dlg.SetSuspended(false)
 	}
+	dlg.SetSuspended(false)
 
 	center := func() {
 		var ownerHwnd uintptr
@@ -133,5 +123,5 @@ func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
 
 	dlg.Run()
 
-	return EditorResult{Accepted: isAccepted, Error: processErr}
+	return isAccepted
 }
