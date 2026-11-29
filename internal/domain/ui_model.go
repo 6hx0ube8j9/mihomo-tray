@@ -13,6 +13,7 @@ const (
 type UICommand struct {
 	Action  string
 	Payload string
+	Origin  ActionOrigin
 	OnDone  func()
 }
 
