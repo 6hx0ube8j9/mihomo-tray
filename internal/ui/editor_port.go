@@ -1,13 +1,14 @@
 package ui
 
 import (
+	"mihomo-tray/internal/domain"
+	
 	"github.com/tailscale/walk"
 	. "github.com/tailscale/walk/declarative"
 )
 
-func (e *Engine) ShowPortEditor(defaultMixed, defaultSocks, defaultHttp int) (int, int, int, bool) {
+func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaultSocks, defaultHttp int) (int, int, int, bool) {
 	var finalMixed, finalSocks, finalHttp int
-
 	var mixedEdit, socksEdit, httpEdit *walk.NumberEdit
 
 	portLabel := func(name string) Label {
@@ -24,7 +25,7 @@ func (e *Engine) ShowPortEditor(defaultMixed, defaultSocks, defaultHttp int) (in
 		}
 	}
 
-	res := e.RunModalEditor("editor_port", EditorConfig{
+	res := e.RunModalEditor(origin, "editor_port", EditorConfig{	
 		Title: "更改代理端口",
 		Width: 260,
 		Widgets: []Widget{
