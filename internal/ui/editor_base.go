@@ -103,7 +103,9 @@ func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
 	}()
 
 	if cfg.OnReady != nil {
+		dlg.SetSuspended(true)
 		cfg.OnReady(dlg)
+		dlg.SetSuspended(false)
 	}
 
 	center := func() {
@@ -114,12 +116,11 @@ func RunEditor(owner walk.Form, cfg EditorConfig) EditorResult {
 		sys.CenterWindowOnOwner(uintptr(dlg.Handle()), ownerHwnd)
 	}
 
-	dlg.Starting().Attach(func() {
-		walk.App().Synchronize(center)
-	})
+	center()
 
 	// With FixedSize: true, walk may defer final height calculation (e.g. VSpacer)
 	// past Starting(); re-centering on SizeChanged prevents a downward visual offset.
+	dlg.Starting().Attach(center)
 	dlg.SizeChanged().Attach(center)
 
 	dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
