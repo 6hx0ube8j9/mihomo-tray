@@ -7,12 +7,13 @@ import (
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
 )
+
 // ============================================================================
 // Web 面板管理指令分发 (Domain: Panel Actions)
 // ============================================================================
 
-func (a *Application) handleOpenWebUI(_ context.Context, cmd domain.UICommand) {
-	a.asyncRunError("打开面板", func() error {
+func (a *Application) handleOpenWebUI(ctx context.Context, cmd domain.UICommand) {
+	a.asyncRunError(ctx, "打开面板", func() error {
 		return a.WebUIService.Open(a.ForceSyncAPI, cmd.OnDone)
 	})
 }
@@ -24,7 +25,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 		}
 
 		initial := a.Cfg.GetConfig().ControllerSettings()
-		next, ok := a.ui.ShowControllerEditor(initial)
+		next, ok := a.ui.ShowControllerEditor(actionOriginFrom(ctx), initial)
 		if !ok {
 			return
 		}
@@ -65,7 +66,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 			return
 		}
 
-		a.runExclusiveAction(state.ActionRestart, "面板设置", func() error {
+		a.runExclusiveAction(ctx, state.ActionRestart, "面板设置", func() error {
 			prev := a.Cfg.GetConfig().ControllerSettings()
 			needRestart := (prev.Addr != next.Addr) || (prev.Secret != next.Secret)
 
@@ -129,7 +130,7 @@ func (a *Application) handleToggleRemoteWebUI(_ context.Context, cmd domain.UICo
 	a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
 }
 
-func (a *Application) handleCopyWebUIPassword(_ context.Context, _ domain.UICommand) {
+func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICommand) {
 	secret := a.Cfg.GetConfig().EffectiveSecret()
 	if secret == "" {
 		a.showNotice("复制密码", "当前未设置密码")
@@ -137,25 +138,25 @@ func (a *Application) handleCopyWebUIPassword(_ context.Context, _ domain.UIComm
 	}
 
 	if err := a.Platform.WriteClipboard(secret); err != nil {
-		a.notifyError("写入剪贴板", err)
+		a.notifyError(ctx, "写入剪贴板", err)
 		return
 	}
 
 	a.showNotice("复制成功", "密码已复制到剪贴板")
 }
 
-func (a *Application) handleClearWebUICache(_ context.Context, _ domain.UICommand) {
+func (a *Application) handleClearWebUICache(ctx context.Context, _ domain.UICommand) {
 	go func() {
 		if a.ui == nil {
 			return
 		}
 
-		if !a.ui.ShowConfirm("清理缓存", "确定清空 Web 面板缓存？") {
+		if !a.ui.ShowConfirm(actionOriginFrom(ctx), "清理缓存", "确定清空 Web 面板缓存？") {
 			return
 		}
 
 		if err := a.WebUIService.ClearCache(); err != nil {
-			a.notifyError("清理缓存", err)
+			a.notifyError(ctx, "清理缓存", err)
 			return
 		}
 
