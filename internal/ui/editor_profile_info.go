@@ -37,7 +37,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, title string,
 		return Label{Text: text, Alignment: AlignHNearVCenter, Enabled: enabled}
 	}
 
-	res := e.RunModalEditor(origin, "editor_profile_info", EditorConfig{
+	accepted := e.RunModalEditor(origin, "editor_profile_info", EditorConfig{
 		Title:         title,
 		Width:         450,
 		AcceptBtnText: "确定",
@@ -90,19 +90,19 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, title string,
 				},
 			},
 		},
-		OnAccept: func(dlg *walk.Dialog) (bool, error) {
+		OnAccept: func(dlg *walk.Dialog) bool {
 			inputName := strings.TrimSpace(nameEdit.Text())
 			inputURL := strings.TrimSpace(urlEdit.Text())
 
 			if inputName == "" {
 				nameEdit.SetFocus()
 				RunErrorDialog(dlg, "输入错误", "配置名称不能为空")
-				return false, nil
+				return false
 			}
 			if isRemote && !netutil.IsValidHTTPURL(inputURL) {
 				urlEdit.SetFocus()
 				RunErrorDialog(dlg, "输入错误", "请输入有效的 HTTP/HTTPS 订阅链接")
-				return false, nil
+				return false
 			}
 
 			next.Name = inputName
@@ -110,15 +110,15 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, title string,
 				next.URL = ""
 				next.AutoUpdate = false
 				next.Interval = 0
-				return true, nil
+				return true
 			}
 
 			next.URL = inputURL
 			next.AutoUpdate = autoUpdateCB.Checked()
 			next.Interval = int(intervalEdit.Value())
-			return true, nil
+			return true
 		},
 	})
 
-	return next, res.Accepted
+	return next, accepted
 }
