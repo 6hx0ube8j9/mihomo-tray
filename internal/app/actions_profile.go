@@ -25,7 +25,7 @@ func (a *Application) applyAndSyncRuntime(ctx context.Context, targetRelPath, ac
 }
 
 func (a *Application) applyActiveProfileUpdate(ctx context.Context, targetRelPath, actionDesc string) {
-	a.runExclusiveProfileAction(state.ActionReload, "应用订阅更新", targetRelPath, func() error {
+	a.runExclusiveProfileAction(ctx, state.ActionReload, "应用订阅更新", targetRelPath, func() error {
 		if a.Cfg.GetActivePath() != targetRelPath {
 			return nil
 		}
@@ -39,7 +39,7 @@ func (a *Application) handleProfileAdded(ctx context.Context, targetRelPath stri
 	}
 
 	if a.Cfg.GetActivePath() == "" {
-		a.runExclusiveProfileAction(state.ActionSwitchProfile, "激活配置", targetRelPath, func() error {
+		a.runExclusiveProfileAction(ctx, state.ActionSwitchProfile, "激活配置", targetRelPath, func() error {
 			if a.Cfg.GetActivePath() != "" {
 				return nil
 			}
@@ -61,14 +61,14 @@ func (a *Application) handleRequestAddLocal(ctx context.Context, _ domain.UIComm
 		if a.ui == nil {
 			return
 		}
-		path, ok := a.ui.OpenYAMLFileDialog()
+		path, ok := a.ui.OpenYAMLFileDialog(actionOriginFrom(ctx))
 		if !ok {
 			return
 		}
 
 		targetRelPath, err := a.ProfileHub.ImportLocal(path)
 		if err != nil {
-			a.notifyError("导入配置", err)
+			a.notifyError(ctx, "导入配置", err)
 			return
 		}
 		a.handleProfileAdded(ctx, targetRelPath)
@@ -80,7 +80,7 @@ func (a *Application) handleRequestAddRemote(ctx context.Context, _ domain.UICom
 		if a.ui == nil {
 			return
 		}
-		next, ok := a.ui.ShowProfileInfoEditor("添加远程订阅", domain.ProfileInfo{
+		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), "添加远程订阅", domain.ProfileInfo{
 			IsRemote:   true,
 			AutoUpdate: false,
 			Interval:   domain.DefaultUpdateInterval,
@@ -91,7 +91,7 @@ func (a *Application) handleRequestAddRemote(ctx context.Context, _ domain.UICom
 
 		targetRelPath, err := a.ProfileHub.AddRemote(ctx, next.Name, next.URL, next.AutoUpdate, next.Interval)
 		if err != nil {
-			a.notifyError("添加订阅", err)
+			a.notifyError(ctx, "添加订阅", err)
 			return
 		}
 		a.handleProfileAdded(ctx, targetRelPath)
@@ -109,7 +109,7 @@ func (a *Application) handleEditProfileInfo(ctx context.Context, cmd domain.UICo
 			return
 		}
 		isRemote := profile.IsRemote()
-		next, ok := a.ui.ShowProfileInfoEditor("编辑配置", domain.ProfileInfo{
+		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), "编辑配置", domain.ProfileInfo{
 			Name:       profile.Name,
 			URL:        profile.URL,
 			IsRemote:   isRemote,
@@ -129,7 +129,7 @@ func (a *Application) handleEditProfileInfo(ctx context.Context, cmd domain.UICo
 			return
 		}
 
-        a.asyncRunError("编辑配置", func() error {
+		a.asyncRunError(ctx, "编辑配置", func() error {
 			urlChanged, err := a.ProfileHub.EditRemote(ctx, profile.Path, next.Name, next.URL, next.AutoUpdate, next.Interval)
 			if err != nil {
 				return err
@@ -151,7 +151,7 @@ func (a *Application) handleUpdateRemoteProfile(ctx context.Context, cmd domain.
 	go func(targetPath string) {
 		defer func() {
 			if r := recover(); r != nil {
-				a.reportPanic("更新订阅", r)
+				a.reportPanic(ctx, "更新订阅", r)
 			}
 		}()
 
@@ -192,7 +192,7 @@ func (a *Application) handleUpdateAllRemoteProfiles(ctx context.Context, _ domai
 		defer func() {
 			endBatch()
 			if r := recover(); r != nil {
-				a.reportPanic("更新全部", r)
+				a.reportPanic(ctx, "更新全部", r)
 			}
 		}()
 
@@ -217,7 +217,7 @@ func (a *Application) handleSwitchProfile(ctx context.Context, cmd domain.UIComm
 	target := cmd.Payload
 	if target == "" {
 		a.Presenter.ForcePushUIState()
-		go a.notifyError("切换配置", config.ErrProfilePathEmpty)
+		a.notifyError(ctx, "切换配置", config.ErrProfilePathEmpty)
 		return
 	}
 	if a.Cfg.GetActivePath() == target {
@@ -225,7 +225,7 @@ func (a *Application) handleSwitchProfile(ctx context.Context, cmd domain.UIComm
 		return
 	}
 
-	a.runExclusiveProfileAction(state.ActionSwitchProfile, "切换配置", target, func() error {
+	a.runExclusiveProfileAction(ctx, state.ActionSwitchProfile, "切换配置", target, func() error {
 		if a.Cfg.GetActivePath() == target {
 			return nil
 		}
@@ -243,11 +243,11 @@ func (a *Application) handleRemoveProfile(ctx context.Context, cmd domain.UIComm
 	}
 
 	go func(path string) {
-		if a.ui == nil || !a.ui.ShowConfirm("删除确认", "此操作将同时删除本地文件，是否确定？") {
+		if a.ui == nil || !a.ui.ShowConfirm(actionOriginFrom(ctx), "删除确认", "此操作将同时删除本地文件，是否确定？") {
 			return
 		}
 
-		a.runExclusiveAction(state.ActionSwitchProfile, "删除配置", func() error {
+		a.runExclusiveAction(ctx, state.ActionSwitchProfile, "删除配置", func() error {
 			wasActive, err := a.ProfileHub.Delete(path)
 			if err != nil {
 				return err
@@ -280,23 +280,23 @@ func (a *Application) openProfile(targetRelPath string) error {
 	return a.Platform.OpenFile(a.Cfg.GetProfileAbsPath(targetRelPath))
 }
 
-func (a *Application) handleOpenConfigFile(_ context.Context, cmd domain.UICommand) {
+func (a *Application) handleOpenConfigFile(ctx context.Context, cmd domain.UICommand) {
 	if cmd.Payload == "" {
-		a.showError("打开配置", "当前未选择配置文件")
+		a.showError(ctx, "打开配置", "当前未选择配置文件")
 		return
 	}
-	a.asyncRunError("打开配置", func() error {
+	a.asyncRunError(ctx, "打开配置", func() error {
 		return a.openProfile(cmd.Payload)
 	})
 }
 
-func (a *Application) handleEditCurrentConfig(_ context.Context, _ domain.UICommand) {
+func (a *Application) handleEditCurrentConfig(ctx context.Context, _ domain.UICommand) {
 	active := a.Cfg.GetActivePath()
 	if active == "" {
-		a.showError("编辑配置", "当前未选择配置文件")
+		a.showError(ctx, "编辑配置", "当前未选择配置文件")
 		return
 	}
-	a.asyncRunError("编辑配置", func() error {
+	a.asyncRunError(ctx, "编辑配置", func() error {
 		return a.openProfile(active)
 	})
 }
