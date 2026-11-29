@@ -367,7 +367,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
 				if event.Err != nil && !a.State.IsExiting() && !errors.Is(event.Err, context.Canceled) {
-					a.showError("启动内核", userFacingMessage(event.Err))
+					a.showError(withActionOrigin(ctx, event.Origin), "启动内核", userFacingMessage(event.Err))
 				}
 			}
 			a.Presenter.PushUIState()
