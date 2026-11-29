@@ -87,9 +87,11 @@ type KernelManager struct {
 	logger      *logger.CoreLogger
 	runner      *ProcessRunner
 
-	mu       sync.Mutex
-	isPaused bool
-	wakeCh   chan struct{}
+	mu               sync.Mutex
+	isPaused         bool
+	hasPendingOrigin bool
+	pendingOrigin    domain.ActionOrigin
+	wakeCh           chan struct{}
 }
 
 func NewKernelManager(baseDir string, isExiting func() bool, api *APIClient) *KernelManager {
@@ -114,6 +116,7 @@ func (km *KernelManager) Close() {
 
 func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.KernelEvent) {
 	backoff := newCrashBackoff()
+	activeOrigin := domain.OriginSystem
 
 	km.runner.CleanupOrphans()
 
@@ -125,33 +128,50 @@ func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.Ke
 
 		if km.waitIfPaused(ctx) {
 			backoff.reset()
+			activeOrigin = domain.OriginSystem
 			continue
 		}
 
-		res := km.runSession(ctx, eventCh)
+		if origin, ok := km.consumePendingOrigin(); ok {
+			activeOrigin = origin
+		}
+
+		res := km.runSession(ctx, eventCh, activeOrigin)
 		if res.isAppExiting {
 			return
 		}
 
+		if res.wasReady {
+			activeOrigin = domain.OriginSystem
+		}
+
 		var exitEvent domain.KernelEventType
 		var haltErr error
+		eventOrigin := activeOrigin
 		halted := false
+
 		if res.isCrash {
 			halted, haltErr = km.handleSessionCrash(res, &backoff)
 			if halted {
 				exitEvent = domain.EventKernelHalted
+				activeOrigin = domain.OriginSystem
 			} else {
 				exitEvent = domain.EventKernelCrashed
 			}
 		} else {
 			backoff.reset()
+			activeOrigin = domain.OriginSystem
 			exitEvent = domain.EventKernelStopped
 		}
 
 		select {
 		case <-ctx.Done():
 			return
-		case eventCh <- domain.KernelEvent{Type: exitEvent, Err: haltErr}:
+		case eventCh <- domain.KernelEvent{
+			Type:   exitEvent,
+			Origin: eventOrigin,
+			Err:    haltErr,
+		}:
 		}
 
 		if halted {
@@ -162,7 +182,7 @@ func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.Ke
 	}
 }
 
-func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.KernelEvent) sessionResult {
+func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.KernelEvent, origin domain.ActionOrigin) sessionResult {
 	absBaseDir, _ := filepath.Abs(km.baseDir)
 	target := GetKernelPath(absBaseDir)
 	runtimeAbs := filepath.Join(absBaseDir, domain.RuntimeConfigName)
@@ -194,7 +214,7 @@ func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.K
 		case <-ctx.Done():
 			km.runner.Kill()
 			return sessionResult{isAppExiting: true}
-		case eventCh <- domain.KernelEvent{Type: domain.EventKernelReady}:
+		case eventCh <- domain.KernelEvent{Type: domain.EventKernelReady, Origin: origin}:
 		}
 	case context.DeadlineExceeded:
 		if !km.runner.IsKilledByUs() && !km.isExiting() && ctx.Err() == nil {
@@ -345,6 +365,19 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, backoff *crashBac
 	return false, nil
 }
 
+func (km *KernelManager) consumePendingOrigin() (domain.ActionOrigin, bool) {
+	km.mu.Lock()
+	defer km.mu.Unlock()
+
+	if !km.hasPendingOrigin {
+		return domain.OriginSystem, false
+	}
+	origin := km.pendingOrigin
+	km.hasPendingOrigin = false
+	km.pendingOrigin = domain.OriginSystem
+	return origin, true
+}
+
 func (km *KernelManager) isExiting() bool {
 	return km.isExitingFn != nil && km.isExitingFn()
 }
@@ -400,9 +433,11 @@ func (km *KernelManager) KillCurrent() {
 	}
 }
 
-func (km *KernelManager) Restart() {
+func (km *KernelManager) Restart(origin domain.ActionOrigin) {
 	km.mu.Lock()
 	km.isPaused = false
+	km.pendingOrigin = origin
+	km.hasPendingOrigin = true
 	km.mu.Unlock()
 
 	km.KillCurrent()
