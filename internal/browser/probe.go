@@ -1,86 +1,66 @@
 package browser
 
 import (
-	"bytes"
 	"crypto/sha256"
+	"debug/pe"
 	"encoding/hex"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 )
 
-var nonChromiumOrHelperExes = map[string]struct{}{
-	"firefox.exe":   {},
-	"librewolf.exe": {},
-	"waterfox.exe":  {},
-	"zen.exe":       {},
-	"floorp.exe":    {},
-	"palemoon.exe":  {},
-	"basilisk.exe":  {},
-	"tor.exe":       {},
-	"iexplore.exe":  {},
+type Family uint8
 
-	"chrome_proxy.exe":        {},
-	"chrome_pwa_launcher.exe": {},
-	"msedge_proxy.exe":        {},
-	"msedgewebview2.exe":      {},
-	"ie_to_edge_stub.exe":     {},
-	"elevation_service.exe":   {},
-	"notification_helper.exe": {},
-	"crashpad_handler.exe":    {},
-	"chrmstp.exe":             {},
-	"opera_autoupdate.exe":    {},
-	"opera_crashreporter.exe": {},
-	"setup.exe":               {},
-	"updater.exe":             {},
+const (
+	FamilyUnknown Family = iota
+	FamilyChromium
+	FamilyGecko
+)
+
+type Info struct {
+	Path   string
+	Family Family
 }
 
-var knownChromiumMainExes = map[string]struct{}{
-	"chrome.exe":              {},
-	"msedge.exe":              {},
-	"brave.exe":               {},
-	"vivaldi.exe":             {},
-	"chromium.exe":            {},
-	"opera.exe":               {},
-	"thorium.exe":             {},
-	"supermium.exe":           {},
-	"centbrowser.exe":         {},
-	"catsxp.exe":              {},
-	"whale.exe":               {},
-	"yandex.exe":              {},
-	"arc.exe":                 {},
-	"helium.exe":              {},
-	"origin.exe":              {},
-	"duckduckgo.exe":          {},
-	"samsunginternet.exe":     {},
-	"samsungbrowser.exe":      {},
-	"puffin.exe":              {},
-	"puffinsecurebrowser.exe": {},
-	"360chrome.exe":           {},
-	"360se.exe":               {},
-	"qqbrowser.exe":           {},
-	"sogouexplorer.exe":       {},
-	"twinkstar.exe":           {},
-	"maxthon.exe":             {},
-}
+const (
+	maxProbeCacheEntries = 64
+	maxVersionSubDirs    = 8
+	maxStubPESize        = 16 * 1024 * 1024
+)
 
-var chromiumRuntimeArtifacts = []string{
-	"icudtl.dat",
-	"v8_context_snapshot.bin",
-	"chrome_elf.dll",
-	"msedge_elf.dll",
-	"opera_elf.dll",
-	"chrome.dll",
-	"msedge.dll",
-	"chrome_100_percent.pak",
-	"msedge_100_percent.pak",
-}
+var (
+	helperExactNames = map[string]struct{}{
+		"setup":                 {},
+		"chrmstp":               {},
+		"elevation_service":     {},
+		"plugin-container":      {},
+		"pingsender":            {},
+		"minidump-analyzer":     {},
+		"default-browser-agent": {},
+		"maintenanceservice":    {},
+	}
 
-const maxChromiumCacheEntries = 64
+	helperNameTokens = [...]string{
+		"webview",
+		"crash",
+		"updater",
+		"autoupdate",
+		"installer",
+		"helper",
+		"pwa_launcher",
+	}
 
-type chromiumCacheKey struct {
+	chromiumDirMarkers = [...]string{
+		"chrome_elf.dll",
+		"msedge_elf.dll",
+		"opera_elf.dll",
+		"chrome.dll",
+		"msedge.dll",
+	}
+)
+
+type probeCacheKey struct {
 	path    string
 	size    int64
 	modTime int64
@@ -92,8 +72,8 @@ type chromiumCandidate struct {
 }
 
 var (
-	chromiumCacheMu sync.RWMutex
-	chromiumCache   = make(map[chromiumCacheKey]bool, 16)
+	probeCacheMu sync.RWMutex
+	probeCache   = make(map[probeCacheKey]Family, 16)
 
 	candidatesOnce     sync.Once
 	standardCandidates []chromiumCandidate
@@ -103,88 +83,40 @@ var (
 	defaultChromiumTag  string
 )
 
-func standardCandidatesList() []chromiumCandidate {
-	candidatesOnce.Do(func() {
-		pf86 := os.Getenv("ProgramFiles(x86)")
-		pf := os.Getenv("ProgramFiles")
-		localApp := os.Getenv("LocalAppData")
-
-		raw := []struct {
-			root string
-			sub  string
-			tag  string
-		}{
-			{pf86, `Microsoft\Edge\Application\msedge.exe`, "edge"},
-			{pf, `Microsoft\Edge\Application\msedge.exe`, "edge"},
-			{localApp, `Microsoft\Edge\Application\msedge.exe`, "edge"},
-			{pf, `Google\Chrome\Application\chrome.exe`, "chrome"},
-			{pf86, `Google\Chrome\Application\chrome.exe`, "chrome"},
-			{localApp, `Google\Chrome\Application\chrome.exe`, "chrome"},
-			{pf, `BraveSoftware\Brave-Origin\Application\brave.exe`, "brave-origin"},
-			{localApp, `BraveSoftware\Brave-Origin\Application\brave.exe`, "brave-origin"},
-			{localApp, `imput\Helium\Application\chrome.exe`, "helium"},
-			{pf, `imput\Helium\Application\chrome.exe`, "helium"},
-			{pf, `BraveSoftware\Brave-Browser\Application\brave.exe`, "brave"},
-			{localApp, `BraveSoftware\Brave-Browser\Application\brave.exe`, "brave"},
-			{localApp, `Vivaldi\Application\vivaldi.exe`, "vivaldi"},
-			{pf, `Vivaldi\Application\vivaldi.exe`, "vivaldi"},
-			{pf86, `Vivaldi\Application\vivaldi.exe`, "vivaldi"},
-			{pf, `Samsung\Internet\Application\samsunginternet.exe`, "samsung"},
-			{localApp, `Samsung\Internet\Application\samsunginternet.exe`, "samsung"},
-		}
-
-		standardCandidates = make([]chromiumCandidate, 0, len(raw))
-		for _, c := range raw {
-			if c.root != "" {
-				standardCandidates = append(standardCandidates, chromiumCandidate{
-					path: filepath.Clean(filepath.Join(c.root, c.sub)),
-					tag:  c.tag,
-				})
-			}
-		}
-	})
-	return standardCandidates
-}
-
-func IsExecutable(exePath, baseDir string) bool {
-	_, ok := statExecutable(ResolvePath(exePath, baseDir))
-	return ok
-}
-
-func IsChromium(exePath, baseDir string) bool {
+func Probe(exePath, baseDir string) (Info, bool) {
 	resolved := ResolvePath(exePath, baseDir)
 	fi, ok := statExecutable(resolved)
 	if !ok {
-		return false
+		return Info{}, false
 	}
 
-	if isChromium, decided := classifyExecutableName(filepath.Base(resolved)); decided {
-		return isChromium
+	if isHelperExecutable(filepath.Base(resolved)) {
+		return Info{Path: resolved, Family: FamilyUnknown}, true
 	}
 
-	cacheKey := chromiumCacheKey{
-		path:    strings.ToLower(filepath.Clean(resolved)),
+	key := probeCacheKey{
+		path:    strings.ToLower(resolved),
 		size:    fi.Size(),
 		modTime: fi.ModTime().UnixNano(),
 	}
 
-	chromiumCacheMu.RLock()
-	cachedRes, hit := chromiumCache[cacheKey]
-	chromiumCacheMu.RUnlock()
+	probeCacheMu.RLock()
+	cached, hit := probeCache[key]
+	probeCacheMu.RUnlock()
 	if hit {
-		return cachedRes
+		return Info{Path: resolved, Family: cached}, true
 	}
 
-	res := inspectChromiumExecutable(resolved)
+	family := inspectExecutable(resolved, fi.Size())
 
-	chromiumCacheMu.Lock()
-	if len(chromiumCache) >= maxChromiumCacheEntries {
-		clear(chromiumCache)
+	probeCacheMu.Lock()
+	if len(probeCache) >= maxProbeCacheEntries {
+		clear(probeCache)
 	}
-	chromiumCache[cacheKey] = res
-	chromiumCacheMu.Unlock()
+	probeCache[key] = family
+	probeCacheMu.Unlock()
 
-	return res
+	return Info{Path: resolved, Family: family}, true
 }
 
 func DetectChromium() (path, dataDir string) {
@@ -232,6 +164,184 @@ func ResolveDataDir(exePath, baseDir string) string {
 	return prefix + "_" + string(hexBuf[:])
 }
 
+func inspectExecutable(resolvedPath string, size int64) Family {
+	realPath := resolvedPath
+	if target, err := filepath.EvalSymlinks(resolvedPath); err == nil && target != "" {
+		realPath = target
+	}
+
+	if realPath != resolvedPath && isHelperExecutable(filepath.Base(realPath)) {
+		return FamilyUnknown
+	}
+
+	dir := filepath.Dir(realPath)
+	if isElectronDir(dir) {
+		return FamilyUnknown
+	}
+
+	if size > 0 && size <= maxStubPESize {
+		if family := probePEImports(realPath); family != FamilyUnknown {
+			return family
+		}
+	}
+
+	return probeDirArtifacts(dir)
+}
+
+func probePEImports(exePath string) Family {
+	f, err := pe.Open(exePath)
+	if err != nil {
+		return FamilyUnknown
+	}
+	defer f.Close()
+
+	libs, err := f.ImportedLibraries()
+	if err != nil {
+		return FamilyUnknown
+	}
+
+	for _, lib := range libs {
+		lower := strings.ToLower(lib)
+		if strings.HasSuffix(lower, "_elf.dll") {
+			return FamilyChromium
+		}
+		if lower == "mozglue.dll" {
+			return FamilyGecko
+		}
+	}
+	return FamilyUnknown
+}
+
+func probeDirArtifacts(dir string) Family {
+	if dir == "" {
+		return FamilyUnknown
+	}
+	if hasGeckoDirMarker(dir) {
+		return FamilyGecko
+	}
+	if hasChromiumDirMarker(dir) {
+		return FamilyChromium
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return FamilyUnknown
+	}
+
+	checked := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == "" || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+		checked++
+		if checked > maxVersionSubDirs {
+			break
+		}
+		if hasChromiumDirMarker(filepath.Join(dir, name)) {
+			return FamilyChromium
+		}
+	}
+	return FamilyUnknown
+}
+
+func isHelperExecutable(baseName string) bool {
+	stem := strings.TrimSuffix(strings.ToLower(baseName), ".exe")
+	if _, ok := helperExactNames[stem]; ok {
+		return true
+	}
+	if strings.HasSuffix(stem, "_proxy") || strings.HasSuffix(stem, "_stub") {
+		return true
+	}
+	for _, token := range helperNameTokens {
+		if strings.Contains(stem, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func isElectronDir(dir string) bool {
+	return fileExists(filepath.Join(dir, "resources", "app.asar")) ||
+		fileExists(filepath.Join(dir, "resources", "electron.asar"))
+}
+
+func hasGeckoDirMarker(dir string) bool {
+	return fileExists(filepath.Join(dir, "xul.dll")) &&
+		fileExists(filepath.Join(dir, "application.ini"))
+}
+
+func hasChromiumDirMarker(dir string) bool {
+	for _, marker := range chromiumDirMarkers {
+		if fileExists(filepath.Join(dir, marker)) {
+			return true
+		}
+	}
+	return false
+}
+
+func fileExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.IsDir()
+}
+
+func statExecutable(resolvedPath string) (os.FileInfo, bool) {
+	if resolvedPath == "" || !strings.EqualFold(filepath.Ext(resolvedPath), ".exe") {
+		return nil, false
+	}
+	fi, err := os.Stat(resolvedPath)
+	if err != nil || fi.IsDir() {
+		return nil, false
+	}
+	return fi, true
+}
+
+func standardCandidatesList() []chromiumCandidate {
+	candidatesOnce.Do(func() {
+		pf86 := os.Getenv("ProgramFiles(x86)")
+		pf := os.Getenv("ProgramFiles")
+		localApp := os.Getenv("LocalAppData")
+
+		raw := []struct {
+			root string
+			sub  string
+			tag  string
+		}{
+			{pf86, `Microsoft\Edge\Application\msedge.exe`, "edge"},
+			{pf, `Microsoft\Edge\Application\msedge.exe`, "edge"},
+			{localApp, `Microsoft\Edge\Application\msedge.exe`, "edge"},
+			{pf, `Google\Chrome\Application\chrome.exe`, "chrome"},
+			{pf86, `Google\Chrome\Application\chrome.exe`, "chrome"},
+			{localApp, `Google\Chrome\Application\chrome.exe`, "chrome"},
+			{pf, `BraveSoftware\Brave-Origin\Application\brave.exe`, "brave-origin"},
+			{localApp, `BraveSoftware\Brave-Origin\Application\brave.exe`, "brave-origin"},
+			{localApp, `imput\Helium\Application\chrome.exe`, "helium"},
+			{pf, `imput\Helium\Application\chrome.exe`, "helium"},
+			{pf, `BraveSoftware\Brave-Browser\Application\brave.exe`, "brave"},
+			{localApp, `BraveSoftware\Brave-Browser\Application\brave.exe`, "brave"},
+			{localApp, `Vivaldi\Application\vivaldi.exe`, "vivaldi"},
+			{pf, `Vivaldi\Application\vivaldi.exe`, "vivaldi"},
+			{pf86, `Vivaldi\Application\vivaldi.exe`, "vivaldi"},
+			{pf, `Samsung\Internet\Application\samsunginternet.exe`, "samsung"},
+			{localApp, `Samsung\Internet\Application\samsunginternet.exe`, "samsung"},
+		}
+
+		standardCandidates = make([]chromiumCandidate, 0, len(raw))
+		for _, c := range raw {
+			if c.root != "" {
+				standardCandidates = append(standardCandidates, chromiumCandidate{
+					path: filepath.Clean(filepath.Join(c.root, c.sub)),
+					tag:  c.tag,
+				})
+			}
+		}
+	})
+	return standardCandidates
+}
+
 func matchStandardChromium(cleanPath string) (string, bool) {
 	candidates := standardCandidatesList()
 	for _, c := range candidates {
@@ -273,120 +383,4 @@ func sanitizePrefix(exePath string) string {
 		return "browser"
 	}
 	return sb.String()
-}
-
-func statExecutable(resolvedPath string) (os.FileInfo, bool) {
-	if resolvedPath == "" || !strings.EqualFold(filepath.Ext(resolvedPath), ".exe") {
-		return nil, false
-	}
-	fi, err := os.Stat(resolvedPath)
-	if err != nil || fi.IsDir() {
-		return nil, false
-	}
-	return fi, true
-}
-
-func classifyExecutableName(baseName string) (isChromium, decided bool) {
-	lower := strings.ToLower(baseName)
-	if _, blocked := nonChromiumOrHelperExes[lower]; blocked {
-		return false, true
-	}
-	if _, known := knownChromiumMainExes[lower]; known {
-		return true, true
-	}
-	return false, false
-}
-
-func inspectChromiumExecutable(resolvedPath string) bool {
-	realPath := resolvedPath
-	if target, err := filepath.EvalSymlinks(resolvedPath); err == nil && target != "" {
-		realPath = target
-	}
-
-	if isChromium, decided := classifyExecutableName(filepath.Base(realPath)); decided {
-		return isChromium
-	}
-
-	if hasChromiumArtifacts(filepath.Dir(realPath)) {
-		return true
-	}
-
-	return hasChromiumBinarySignature(realPath)
-}
-
-func hasChromiumArtifacts(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	if dirHasChromiumArtifacts(dir) {
-		return true
-	}
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-
-	const maxSubDirsToInspect = 16
-	inspected := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if name == "" || name[0] < '0' || name[0] > '9' {
-			continue
-		}
-		inspected++
-		if inspected > maxSubDirsToInspect {
-			break
-		}
-		if dirHasChromiumArtifacts(filepath.Join(dir, name)) {
-			return true
-		}
-	}
-	return false
-}
-
-func dirHasChromiumArtifacts(dir string) bool {
-	for _, artifact := range chromiumRuntimeArtifacts {
-		if fi, err := os.Stat(filepath.Join(dir, artifact)); err == nil && !fi.IsDir() {
-			return true
-		}
-	}
-	return false
-}
-
-func hasChromiumBinarySignature(exePath string) bool {
-	f, err := os.Open(exePath)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-
-	const maxScanBytes = 4 * 1024 * 1024
-	readSize := fi.Size()
-	if readSize <= 0 {
-		return false
-	}
-	if readSize > maxScanBytes {
-		readSize = maxScanBytes
-	}
-
-	buf := make([]byte, int(readSize))
-	n, err := io.ReadFull(f, buf)
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		return false
-	}
-	buf = buf[:n]
-
-	return bytes.Contains(buf, []byte("Chrome_WidgetWin")) ||
-		bytes.Contains(buf, []byte("chrome_elf")) ||
-		bytes.Contains(buf, []byte("msedge_elf")) ||
-		bytes.Contains(buf, []byte("--user-data-dir"))
 }
