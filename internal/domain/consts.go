@@ -83,6 +83,14 @@ const (
 	PhaseExiting
 )
 
+type ActionOrigin uint8
+
+const (
+	OriginSystem ActionOrigin = iota
+	OriginTray
+	OriginDashboard
+)
+
 type KernelEventType int
 
 const (
@@ -93,8 +101,9 @@ const (
 )
 
 type KernelEvent struct {
-	Type KernelEventType
-	Err  error
+	Type   KernelEventType
+	Origin ActionOrigin
+	Err    error
 }
 
 // ================= 默认配置策略 =================
