@@ -78,7 +78,7 @@ type controllerEditorForm struct {
 	modeCombo          *walk.ComboBox
 }
 
-func (e *Engine) ShowControllerEditor(current domain.ControllerSettings) (domain.ControllerSettings, bool) {
+func (e *Engine) ShowControllerEditor(origin domain.ActionOrigin, current domain.ControllerSettings) (domain.ControllerSettings, bool) {
 	form := &controllerEditorForm{
 		baseDir:        e.baseDir,
 		current:        current,
@@ -86,7 +86,7 @@ func (e *Engine) ShowControllerEditor(current domain.ControllerSettings) (domain
 		isInitializing: true,
 	}
 
-	res := e.RunModalEditor("editor_controller", EditorConfig{
+	res := e.RunModalEditor(origin, "editor_controller", EditorConfig{
 		Title:         "Web 面板设置",
 		Width:         440,
 		AcceptBtnText: "确定",
