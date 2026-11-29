@@ -8,6 +8,7 @@ import (
 
 	"mihomo-tray/internal/config"
 	"mihomo-tray/internal/core"
+	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/webui"
 )
 
@@ -15,6 +16,25 @@ const (
 	defaultErrorMessage = "操作未能完成，详情请查看日志"
 	timeoutErrorMessage = "操作超时，请稍后重试"
 )
+
+type actionOriginKey struct{}
+
+func withActionOrigin(ctx context.Context, origin domain.ActionOrigin) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, actionOriginKey{}, origin)
+}
+
+func actionOriginFrom(ctx context.Context) domain.ActionOrigin {
+	if ctx == nil {
+		return domain.OriginSystem
+	}
+	if origin, ok := ctx.Value(actionOriginKey{}).(domain.ActionOrigin); ok {
+		return origin
+	}
+	return domain.OriginSystem
+}
 
 var (
 	errKernelNotReady = errors.New("内核尚未就绪")
@@ -82,18 +102,18 @@ func (a *Application) showNotice(title, message string) {
 	}
 }
 
-func (a *Application) showError(title, message string) {
+func (a *Application) showError(ctx context.Context, title, message string) {
 	if a.ui != nil && !a.State.IsExiting() {
-		a.ui.ShowError(title, message)
+		a.ui.ShowError(actionOriginFrom(ctx), title, message)
 	}
 }
 
-func (a *Application) reportPanic(action string, r any) {
+func (a *Application) reportPanic(ctx context.Context, action string, r any) {
 	slog.Error(action+"失败", "err", fmt.Errorf("panic: %v", r))
-	a.showError(action, "程序发生内部异常，详情请查看日志")
+	a.showError(ctx, action, "程序发生内部异常，详情请查看日志")
 }
 
-func (a *Application) notifyError(action string, err error, logAttrs ...any) {
+func (a *Application) notifyError(ctx context.Context, action string, err error, logAttrs ...any) {
 	if err == nil || a.State.IsExiting() || errors.Is(err, context.Canceled) {
 		return
 	}
@@ -107,5 +127,5 @@ func (a *Application) notifyError(action string, err error, logAttrs ...any) {
 		slog.Error(action+"失败", args...)
 	}
 
-	a.showError(action, userFacingMessage(err))
+	a.showError(ctx, action, userFacingMessage(err))
 }
