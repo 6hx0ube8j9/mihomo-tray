@@ -18,20 +18,20 @@ const (
 // 1. 核心调度基础设施 (Infrastructure, Runners & Notifiers)
 // ============================================================================
 
-func (a *Application) runExclusiveAction(action state.KernelAction, title string, task func() error) {
-	a.runExclusive(action, title, "", task)
+func (a *Application) runExclusiveAction(ctx context.Context, action state.KernelAction, title string, task func() error) {
+	a.runExclusive(ctx, action, title, "", task)
 }
 
-func (a *Application) runExclusiveProfileAction(action state.KernelAction, title, pendingProfile string, task func() error) {
-	a.runExclusive(action, title, pendingProfile, task)
+func (a *Application) runExclusiveProfileAction(ctx context.Context, action state.KernelAction, title, pendingProfile string, task func() error) {
+	a.runExclusive(ctx, action, title, pendingProfile, task)
 }
 
-func (a *Application) runExclusive(action state.KernelAction, title, pendingProfile string, task func() error) {
+func (a *Application) runExclusive(ctx context.Context, action state.KernelAction, title, pendingProfile string, task func() error) {
 	gen, ok := a.State.TryBeginProfileAction(action, pendingProfile)
 	if !ok {
 		slog.Info("操作已忽略，当前系统繁忙", "action", title, "holding", a.State.CurrentAction().String())
 		a.Presenter.ForcePushUIState()
-		go a.notifyError(title, errSystemBusy)
+		a.notifyError(ctx, title, errSystemBusy)
 		return
 	}
 
@@ -55,7 +55,7 @@ func (a *Application) runExclusive(action state.KernelAction, title, pendingProf
 			a.Presenter.ForcePushUIState()
 
 			if r := recover(); r != nil {
-				a.reportPanic(title, r)
+				a.reportPanic(ctx, title, r)
 			}
 		}()
 
@@ -64,7 +64,7 @@ func (a *Application) runExclusive(action state.KernelAction, title, pendingProf
 			pendingTimer.Stop()
 		}
 		if err != nil {
-			a.notifyError(title, err)
+			a.notifyError(ctx, title, err)
 			return
 		}
 
@@ -78,18 +78,18 @@ func (a *Application) runExclusive(action state.KernelAction, title, pendingProf
 	}()
 }
 
-func (a *Application) asyncRunError(title string, task func() error, logAttrs ...any) {
+func (a *Application) asyncRunError(ctx context.Context, title string, task func() error, logAttrs ...any) {
 	go func() {
 		defer a.Presenter.ForcePushUIState()
 
 		defer func() {
 			if r := recover(); r != nil {
-				a.reportPanic(title, r)
+				a.reportPanic(ctx, title, r)
 			}
 		}()
 
 		if err := task(); err != nil {
-			a.notifyError(title, err, logAttrs...)
+			a.notifyError(ctx, title, err, logAttrs...)
 		}
 	}()
 }
@@ -112,6 +112,8 @@ func (a *Application) elevateAndRestart(commit func(), rollback func()) error {
 // ============================================================================
 
 func (a *Application) handleUICommand(ctx context.Context, cmd domain.UICommand) {
+	ctx = withActionOrigin(ctx, cmd.Origin)
+
 	switch cmd.Action {
 
 	// --- 订阅与配置管理 (Domain: ProfileHub in actions_profile.go) ---
