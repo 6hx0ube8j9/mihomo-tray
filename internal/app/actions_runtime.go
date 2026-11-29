@@ -28,7 +28,7 @@ func (a *Application) syncDiskConfigAndPrivilege() (needReopenWebUI bool) {
 }
 
 func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand) {
-	a.runExclusiveProfileAction(state.ActionReload, "重载配置", a.Cfg.GetActivePath(), func() error {
+	a.runExclusiveProfileAction(ctx, state.ActionReload, "重载配置", a.Cfg.GetActivePath(), func() error {
 		needReopen := a.syncDiskConfigAndPrivilege()
 
 		if err := a.KernelDeployer.ReloadConfig(ctx); err != nil {
@@ -47,7 +47,7 @@ func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand
 }
 
 func (a *Application) handleRestartKernel(ctx context.Context, _ domain.UICommand) {
-	a.runExclusiveAction(state.ActionRestart, "重启内核", func() error {
+	a.runExclusiveAction(ctx, state.ActionRestart, "重启内核", func() error {
 		needReopen := a.syncDiskConfigAndPrivilege()
 
 		if err := a.KernelDeployer.RestartKernel(ctx); err != nil {
@@ -63,23 +63,23 @@ func (a *Application) handleRestartKernel(ctx context.Context, _ domain.UIComman
 	})
 }
 
-func (a *Application) handleOpenBaseDir(_ context.Context, _ domain.UICommand) {
-	a.asyncRunError("打开主目录", func() error {
+func (a *Application) handleOpenBaseDir(ctx context.Context, _ domain.UICommand) {
+	a.asyncRunError(ctx, "打开主目录", func() error {
 		return a.Platform.OpenFolder(a.Cfg.BaseDir())
 	})
 }
 
-func (a *Application) handleOpenAppConfig(_ context.Context, _ domain.UICommand) {
-	a.asyncRunError("打开程序配置", func() error {
+func (a *Application) handleOpenAppConfig(ctx context.Context, _ domain.UICommand) {
+	a.asyncRunError(ctx, "打开程序配置", func() error {
 		jsonPath := filepath.Join(a.Cfg.BaseDir(), domain.TrayConfigName)
 		return a.Platform.OpenFile(jsonPath)
 	})
 }
 
-func (a *Application) handleToggleAutoStart(_ context.Context, cmd domain.UICommand) {
+func (a *Application) handleToggleAutoStart(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
 	if a.Platform.IsAdmin() {
-		a.asyncRunError("开机自启", func() error {
+		a.asyncRunError(ctx, "开机自启", func() error {
 			if err := a.Platform.SetAutoStartTask(enable); err != nil {
 				return err
 			}
@@ -92,7 +92,7 @@ func (a *Application) handleToggleAutoStart(_ context.Context, cmd domain.UIComm
 		return
 	}
 
-	a.runExclusiveAction(state.ActionRestart, "开机自启", func() error {
+	a.runExclusiveAction(ctx, state.ActionRestart, "开机自启", func() error {
 		original := a.Cfg.GetConfig().IsAutostartEnabled()
 		if original == enable {
 			return nil
@@ -112,10 +112,10 @@ func (a *Application) handleToggleAutoStart(_ context.Context, cmd domain.UIComm
 	})
 }
 
-func (a *Application) handleToggleRunAsAdmin(_ context.Context, cmd domain.UICommand) {
+func (a *Application) handleToggleRunAsAdmin(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
 	if !enable || a.Platform.IsAdmin() {
-		a.asyncRunError("管理员模式", func() error {
+		a.asyncRunError(ctx, "管理员模式", func() error {
 			a.Cfg.Update(func(c *domain.TrayConfig) {
 				c.General.RunAsAdmin = enable
 			})
@@ -124,7 +124,7 @@ func (a *Application) handleToggleRunAsAdmin(_ context.Context, cmd domain.UICom
 		return
 	}
 
-	a.runExclusiveAction(state.ActionRestart, "管理员模式", func() error {
+	a.runExclusiveAction(ctx, state.ActionRestart, "管理员模式", func() error {
 		if a.Cfg.GetConfig().General.RunAsAdmin {
 			return nil
 		}
