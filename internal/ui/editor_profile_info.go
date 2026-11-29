@@ -10,7 +10,7 @@ import (
 	"mihomo-tray/internal/netutil"
 )
 
-func (e *Engine) ShowProfileInfoEditor(title string, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
+func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, title string, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
 	next := current
 	isRemote := current.IsRemote
 
@@ -37,7 +37,7 @@ func (e *Engine) ShowProfileInfoEditor(title string, current domain.ProfileInfo)
 		return Label{Text: text, Alignment: AlignHNearVCenter, Enabled: enabled}
 	}
 
-	res := e.RunModalEditor("editor_profile_info", EditorConfig{
+	res := e.RunModalEditor(origin, "editor_profile_info", EditorConfig{
 		Title:         title,
 		Width:         450,
 		AcceptBtnText: "确定",
