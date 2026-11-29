@@ -1,14 +1,15 @@
 package ui
 
 import (
-	"mihomo-tray/internal/domain"
-	
 	"github.com/tailscale/walk"
 	. "github.com/tailscale/walk/declarative"
+
+	"mihomo-tray/internal/domain"
 )
 
 func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaultSocks, defaultHttp int) (int, int, int, bool) {
 	var finalMixed, finalSocks, finalHttp int
+
 	var mixedEdit, socksEdit, httpEdit *walk.NumberEdit
 
 	portLabel := func(name string) Label {
@@ -25,7 +26,7 @@ func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaul
 		}
 	}
 
-	res := e.RunModalEditor(origin, "editor_port", EditorConfig{	
+	accepted := e.RunModalEditor(origin, "editor_port", EditorConfig{
 		Title: "更改代理端口",
 		Width: 260,
 		Widgets: []Widget{
@@ -43,7 +44,7 @@ func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaul
 				},
 			},
 		},
-		OnAccept: func(dlg *walk.Dialog) (bool, error) {
+		OnAccept: func(dlg *walk.Dialog) bool {
 			mVal := int(mixedEdit.Value())
 			sVal := int(socksEdit.Value())
 			hVal := int(httpEdit.Value())
@@ -61,15 +62,15 @@ func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaul
 			if conflictEdit != nil {
 				conflictEdit.SetFocus()
 				RunErrorDialog(dlg, "端口冲突", "代理端口不能重复 (0 为禁用)")
-				return false, nil
+				return false
 			}
 
 			finalMixed = mVal
 			finalSocks = sVal
 			finalHttp = hVal
-			return true, nil
+			return true
 		},
 	})
 
-	return finalMixed, finalSocks, finalHttp, res.Accepted
+	return finalMixed, finalSocks, finalHttp, accepted
 }
