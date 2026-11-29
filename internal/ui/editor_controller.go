@@ -86,7 +86,7 @@ func (e *Engine) ShowControllerEditor(origin domain.ActionOrigin, current domain
 		isInitializing: true,
 	}
 
-	res := e.RunModalEditor(origin, "editor_controller", EditorConfig{
+	accepted := e.RunModalEditor(origin, "editor_controller", EditorConfig{
 		Title:         "Web 面板设置",
 		Width:         440,
 		AcceptBtnText: "确定",
@@ -95,7 +95,7 @@ func (e *Engine) ShowControllerEditor(origin domain.ActionOrigin, current domain
 		OnAccept:      form.onAccept,
 	})
 
-	return form.result, res.Accepted
+	return form.result, accepted
 }
 
 func (f *controllerEditorForm) onReady(dlg *walk.Dialog) {
@@ -246,7 +246,7 @@ func (f *controllerEditorForm) selectedMode() string {
 	return domain.DefaultWebOpenMode
 }
 
-func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) (bool, error) {
+func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 	addr := strings.TrimSpace(f.addrEdit.Text())
 	secret := strings.TrimSpace(f.secretEdit.Text())
 	rURL := strings.TrimSpace(f.remoteURLEdit.Text())
@@ -258,12 +258,12 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) (bool, error) {
 		rURL = domain.DefaultRemoteWebUIURL
 	}
 
-	fail := func(target *walk.LineEdit, msg string) (bool, error) {
+	fail := func(target *walk.LineEdit, msg string) bool {
 		if target != nil {
 			target.SetFocus()
 		}
 		RunErrorDialog(dlg, "保存失败", msg)
-		return false, nil
+		return false
 	}
 
 	switch {
@@ -287,7 +287,7 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) (bool, error) {
 		if mode == domain.WebOpenModeApp && !browser.IsChromium(cPath, f.baseDir) {
 			if !RunConfirmDialog(dlg, "提示", "应用模式仅支持 Chromium 浏览器，是否继续保存？") {
 				f.pathEdit.SetFocus()
-				return false, nil
+				return false
 			}
 		}
 	}
@@ -301,5 +301,5 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) (bool, error) {
 		CustomBrowserEnabled: isCustom,
 		CustomBrowserPath:    cPath,
 	}
-	return true, nil
+	return true
 }
