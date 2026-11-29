@@ -3,15 +3,15 @@ package app
 import "mihomo-tray/internal/domain"
 
 type UIPort interface {
-	ShowError(title, message string)
+	ShowError(origin domain.ActionOrigin, title, message string)
 	ShowNotification(title, message string)
-	ShowConfirm(title, message string) bool
+	ShowConfirm(origin domain.ActionOrigin, title, message string) bool
 
 	ShowProfileManager(state domain.UIState)
-	OpenYAMLFileDialog() (string, bool)
-	ShowProfileInfoEditor(title string, current domain.ProfileInfo) (next domain.ProfileInfo, ok bool)
-	ShowPortEditor(cMixed, cSocks, cHttp int) (nMixed, nSocks, nHttp int, ok bool)
-	ShowControllerEditor(current domain.ControllerSettings) (next domain.ControllerSettings, ok bool)
+	OpenYAMLFileDialog(origin domain.ActionOrigin) (string, bool)
+	ShowProfileInfoEditor(origin domain.ActionOrigin, title string, current domain.ProfileInfo) (next domain.ProfileInfo, ok bool)
+	ShowPortEditor(origin domain.ActionOrigin, cMixed, cSocks, cHttp int) (nMixed, nSocks, nHttp int, ok bool)
+	ShowControllerEditor(origin domain.ActionOrigin, current domain.ControllerSettings) (next domain.ControllerSettings, ok bool)
 
 	Exit()
 }
