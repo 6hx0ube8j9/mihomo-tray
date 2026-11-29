@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"syscall"
 
 	"github.com/tailscale/walk"
@@ -24,10 +23,9 @@ type Engine struct {
 	getState      func() domain.UIState
 	ReadyCh       chan struct{}
 
-	uiThreadID         uint32
-	app                *walk.Application
-	mw                 *walk.MainWindow
-	preferScreenAnchor atomic.Bool
+	uiThreadID uint32
+	app        *walk.Application
+	mw         *walk.MainWindow
 
 	Tray      *Tray
 	Dashboard *Dashboard
@@ -38,7 +36,7 @@ type Engine struct {
 }
 
 func NewEngine(ctx context.Context, cancel context.CancelFunc, baseDir string, cmdCh chan<- domain.UICommand, notifyCh <-chan struct{}, getState func() domain.UIState) *Engine {
-	e := &Engine{
+	return &Engine{
 		ctx:           ctx,
 		cancel:        cancel,
 		baseDir:       baseDir,
@@ -47,8 +45,6 @@ func NewEngine(ctx context.Context, cancel context.CancelFunc, baseDir string, c
 		getState:      getState,
 		ReadyCh:       make(chan struct{}),
 	}
-	e.preferScreenAnchor.Store(true)
-	return e
 }
 
 func (e *Engine) SetOnShutdown(fn func()) {
@@ -236,13 +232,19 @@ func (e *Engine) disposeAll() {
 }
 
 func (e *Engine) SendTrayCommand(action, payload string) {
-	e.preferScreenAnchor.Store(true)
-	e.sendCommand(domain.UICommand{Action: action, Payload: payload})
+	e.sendCommand(domain.UICommand{
+		Action:  action,
+		Payload: payload,
+		Origin:  domain.OriginTray,
+	})
 }
 
 func (e *Engine) SendDashboardCommand(action, payload string) {
-	e.preferScreenAnchor.Store(false)
-	e.sendCommand(domain.UICommand{Action: action, Payload: payload})
+	e.sendCommand(domain.UICommand{
+		Action:  action,
+		Payload: payload,
+		Origin:  domain.OriginDashboard,
+	})
 }
 
 func (e *Engine) sendCommand(cmd domain.UICommand) {
@@ -260,7 +262,6 @@ func (e *Engine) Exit() {
 }
 
 func (e *Engine) ShowProfileManager(state domain.UIState) {
-	e.preferScreenAnchor.Store(false)
 	e.RunOnUI(func() {
 		if e.Dashboard != nil {
 			e.Dashboard.UpdateState(state)
@@ -269,7 +270,7 @@ func (e *Engine) ShowProfileManager(state domain.UIState) {
 	})
 }
 
-func (e *Engine) RunModalEditor(key string, cfg EditorConfig) EditorResult {
+func (e *Engine) RunModalEditor(origin domain.ActionOrigin, key string, cfg EditorConfig) EditorResult {
 	if e.ctx.Err() != nil {
 		return EditorResult{Accepted: false}
 	}
@@ -293,17 +294,13 @@ func (e *Engine) RunModalEditor(key string, cfg EditorConfig) EditorResult {
 			}
 		}
 
-		res = RunEditor(e.activeOwner(), cfg)
+		res = RunEditor(e.ownerFor(origin), cfg)
 	})
 
 	return res
 }
 
-func (e *Engine) ShowError(title, message string) {
-	e.showModalAsync("error", title, message, walk.MsgBoxOK|walk.MsgBoxIconError)
-}
-
-func (e *Engine) showModalAsync(prefix, title, message string, style walk.MsgBoxStyle) {
+func (e *Engine) ShowError(origin domain.ActionOrigin, title, message string) {
 	if e.ctx.Err() != nil {
 		return
 	}
@@ -313,22 +310,19 @@ func (e *Engine) showModalAsync(prefix, title, message string, style walk.MsgBox
 	}
 
 	go e.RunOnUI(func() {
-		key := prefix + "|" + title + "|" + message
-		if prefix == "error" {
-			key = prefix + "|" + message
-		}
+		key := "error|" + message
 		if !e.modalMgr.TryAcquire(key) {
 			return
 		}
 		defer e.modalMgr.Release(key)
 
-		ShowNativeMsgBox(e.activeOwner(), title, message, style, func(hwnd win.HWND) {
+		ShowNativeMsgBox(e.ownerFor(origin), title, message, walk.MsgBoxOK|walk.MsgBoxIconError, func(hwnd win.HWND) {
 			e.modalMgr.RegisterHWND(key, uintptr(hwnd))
 		})
 	})
 }
 
-func (e *Engine) ShowConfirm(title, message string) bool {
+func (e *Engine) ShowConfirm(origin domain.ActionOrigin, title, message string) bool {
 	if e.modalMgr == nil || e.ctx.Err() != nil {
 		return false
 	}
@@ -341,7 +335,7 @@ func (e *Engine) ShowConfirm(title, message string) bool {
 		}
 		defer e.modalMgr.Release(key)
 
-		res := ShowNativeMsgBox(e.activeOwner(), title, message, walk.MsgBoxOKCancel|walk.MsgBoxIconQuestion, func(hwnd win.HWND) {
+		res := ShowNativeMsgBox(e.ownerFor(origin), title, message, walk.MsgBoxOKCancel|walk.MsgBoxIconQuestion, func(hwnd win.HWND) {
 			e.modalMgr.RegisterHWND(key, uintptr(hwnd))
 		})
 		result = (res == win.IDOK)
@@ -349,7 +343,7 @@ func (e *Engine) ShowConfirm(title, message string) bool {
 	return result
 }
 
-func (e *Engine) OpenYAMLFileDialog() (string, bool) {
+func (e *Engine) OpenYAMLFileDialog(origin domain.ActionOrigin) (string, bool) {
 	if e.modalMgr == nil || e.ctx.Err() != nil {
 		return "", false
 	}
@@ -364,7 +358,7 @@ func (e *Engine) OpenYAMLFileDialog() (string, bool) {
 		}
 		defer e.modalMgr.Release(modalKey)
 
-		path, ok = RunOpenYAMLFileDialog(e.activeOwner())
+		path, ok = RunOpenYAMLFileDialog(e.ownerFor(origin))
 	})
 
 	return path, ok
@@ -377,8 +371,8 @@ func (e *Engine) ShowNotification(title, message string) {
 	e.Tray.ShowNotification(title, message)
 }
 
-func (e *Engine) activeOwner() walk.Form {
-	if e.preferScreenAnchor.Load() {
+func (e *Engine) ownerFor(origin domain.ActionOrigin) walk.Form {
+	if origin != domain.OriginDashboard {
 		return nil
 	}
 	if e.Dashboard != nil && e.Dashboard.window != nil {
