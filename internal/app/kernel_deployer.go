@@ -82,7 +82,7 @@ func (d *KernelDeployer) ReloadConfig(ctx context.Context) error {
 		if err := d.commitRuntimeYAML(prep); err != nil {
 			return err
 		}
-		d.restartProcess()
+		d.restartProcess(ctx)
 		if activePath != "" {
 			slog.Info("重载配置并启动内核", "path", activePath)
 		} else {
@@ -127,7 +127,7 @@ func (d *KernelDeployer) RestartKernel(ctx context.Context) error {
 	if err := d.commitRuntimeYAML(prep); err != nil {
 		return err
 	}
-	d.restartProcess()
+	d.restartProcess(ctx)
 	return nil
 }
 
@@ -175,7 +175,7 @@ func (d *KernelDeployer) DeployAndApply(ctx context.Context, targetRelPath, acti
 	if onCommitted != nil {
 		onCommitted()
 	}
-	d.restartProcess()
+	d.restartProcess(ctx)
 	logProfileApplied(actionDesc, targetRelPath)
 	return nil
 }
@@ -188,7 +188,7 @@ func logProfileApplied(actionDesc, path string) {
 	slog.Info("配置应用成功", "action", actionDesc)
 }
 
-func (d *KernelDeployer) restartProcess() {
+func (d *KernelDeployer) restartProcess(ctx context.Context) {
 	d.validator.Stop()
 
 	cfg := d.cfg.GetConfig()
@@ -196,7 +196,7 @@ func (d *KernelDeployer) restartProcess() {
 		d.st.SetTunRequestedTime(time.Now())
 	}
 	d.st.SetPhase(domain.PhaseInitializing)
-	d.kernel.Restart()
+	d.kernel.Restart(actionOriginFrom(ctx))
 }
 
 func (d *KernelDeployer) prepareYAML(targetRelPath string) (*core.ComposeResult, error) {
