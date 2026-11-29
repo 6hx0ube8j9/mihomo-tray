@@ -42,9 +42,7 @@ func buildQueryArgs(host, port, secret string) string {
 	q := url.Values{}
 	q.Set("hostname", host)
 	q.Set("port", port)
-	if secret != "" {
-		q.Set("secret", secret)
-	}
+	q.Set("secret", secret)
 	return q.Encode()
 }
 
