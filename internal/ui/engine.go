@@ -117,7 +117,7 @@ func (e *Engine) hookShutdown() {
 		return win.DefWindowProc(h, msg, wParam, lParam)
 	})
 
-	prevWndProc = win.SetWindowLongPtr(hwnd, gwlpWndProc, newWndProc)
+	prevWndProc = win.SetWindowLongPtr(hwnd, win.GWLP_WNDPROC, newWndProc)
 }
 
 func (e *Engine) RunOnUI(fn func()) {
@@ -270,16 +270,16 @@ func (e *Engine) ShowProfileManager(state domain.UIState) {
 	})
 }
 
-func (e *Engine) RunModalEditor(origin domain.ActionOrigin, key string, cfg EditorConfig) EditorResult {
+func (e *Engine) RunModalEditor(origin domain.ActionOrigin, key string, cfg EditorConfig) bool {
 	if e.ctx.Err() != nil {
-		return EditorResult{Accepted: false}
+		return false
 	}
 	if e.modalMgr == nil {
 		slog.Warn("UI 未就绪，无法打开编辑器", "key", key)
-		return EditorResult{Accepted: false}
+		return false
 	}
 
-	var res EditorResult
+	var accepted bool
 	e.RunOnUI(func() {
 		if !e.modalMgr.TryAcquire(key) {
 			return
@@ -294,10 +294,10 @@ func (e *Engine) RunModalEditor(origin domain.ActionOrigin, key string, cfg Edit
 			}
 		}
 
-		res = RunEditor(e.ownerFor(origin), cfg)
+		accepted = RunEditor(e.ownerFor(origin), cfg)
 	})
 
-	return res
+	return accepted
 }
 
 func (e *Engine) ShowError(origin domain.ActionOrigin, title, message string) {
