@@ -39,6 +39,18 @@ func (t *KernelTuner) triggerForceSync() {
 	}
 }
 
+func (t *KernelTuner) execSoftSync(ctx context.Context, call func(context.Context) error) error {
+	reqCtx, cancel := context.WithTimeout(ctx, apiSyncTimeout)
+	defer cancel()
+
+	if err := call(reqCtx); err != nil {
+		if ctx.Err() != nil || (!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t *KernelTuner) syncAPI(ctx context.Context, call func(context.Context) error, commit func()) error {
 	if t.st.GetPhase() != domain.PhaseRunning {
 		return errKernelNotReady
@@ -52,15 +64,9 @@ func (t *KernelTuner) syncAPI(ctx context.Context, call func(context.Context) er
 		t.triggerForceSync()
 	}()
 
-	reqCtx, cancel := context.WithTimeout(ctx, apiSyncTimeout)
-	defer cancel()
-
-	if err := call(reqCtx); err != nil {
-		if ctx.Err() != nil || (!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)) {
-			return err
-		}
+	if err := t.execSoftSync(ctx, call); err != nil {
+		return err
 	}
-
 	if commit != nil {
 		commit()
 	}
@@ -167,13 +173,10 @@ func (t *KernelTuner) ApplyPortConfig(ctx context.Context, mixed, socks, httpPor
 		return true, nil
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, apiSyncTimeout)
-	defer cancel()
-
-	if err := t.api.UpdatePorts(reqCtx, mixed, socks, httpPort); err != nil {
-		if ctx.Err() != nil || (!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)) {
-			return false, err
-		}
+	if err := t.execSoftSync(ctx, func(reqCtx context.Context) error {
+		return t.api.UpdatePorts(reqCtx, mixed, socks, httpPort)
+	}); err != nil {
+		return false, err
 	}
 
 	commit()
