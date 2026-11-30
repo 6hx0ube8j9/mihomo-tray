@@ -17,10 +17,9 @@ import (
 )
 
 const (
-	pollActiveInterval        = 3 * time.Second
-	pollIdleInterval          = 10 * time.Second
-	pollIdleThreshold         = 30 * time.Second
-	backgroundPrecheckTimeout = 3 * time.Minute
+	pollActiveInterval = 3 * time.Second
+	pollIdleInterval   = 10 * time.Second
+	pollIdleThreshold  = 30 * time.Second
 )
 
 type Application struct {
@@ -37,7 +36,6 @@ type Application struct {
 	ProfileUpdater *ProfileUpdater
 	KernelDeployer *KernelDeployer
 	KernelTuner    *KernelTuner
-	Platform       *Platform
 	WebUIService   *WebUIService
 	Presenter      *Presenter
 
@@ -74,17 +72,13 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	isDark := sys.IsDarkMode()
 	st.SetSystemTheme(domain.ThemeFromBool(isDark))
 
+	app.Presenter = NewPresenter(cm, st, app.UIStateNotifyCh)
 	app.ProxyGuard = NewProxyGuard(cm, st, func(title, msg string) {
-		if app.ui != nil && !app.State.IsExiting() {
-			app.ui.ShowNotification(title, msg)
-		}
+		app.showNotice(title, msg)
 		app.Presenter.PushUIState()
-	})
+	}, app.Presenter.PushUIState)
 
 	app.KernelDeployer = NewKernelDeployer(cm, st, kernel, api)
-	app.Platform = NewPlatform(cm.ExePath(), cm.BaseDir())
-	app.Presenter = NewPresenter(cm, st, app.Platform, app.UIStateNotifyCh)
-
 	app.ProfileHub = NewProfileHub(cm, st, app.Presenter.ForcePushUIState, func() string {
 		if !app.KernelDeployer.IsKernelRunning() || app.Cfg.GetActivePath() == "" {
 			return ""
@@ -98,8 +92,8 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	})
 
 	app.ProfileUpdater = NewProfileUpdater(cm, st, app.ProfileHub, app.silentReloadActiveProfile)
-	app.Probe = NewKernelProbe(cm, st, api, app.Platform)
-	app.KernelTuner = NewKernelTuner(cm, st, api, app.Platform, app.ForceSyncAPI)
+	app.Probe = NewKernelProbe(cm, st, api)
+	app.KernelTuner = NewKernelTuner(cm, st, api, app.ForceSyncAPI)
 	app.WebUIService = NewWebUIService(cm, st, app.WebUI)
 
 	return app
@@ -151,6 +145,7 @@ func (a *Application) ExitForRestart() {
 func (a *Application) SafeShutdown(cancel context.CancelFunc) {
 	a.shutdownOnce.Do(func() {
 		a.State.ForceExitPhase()
+		a.WebUIService.CancelPending()
 		a.WebUI.Cleanup()
 		a.ProxyGuard.SafeShutdownCleanup()
 
@@ -195,29 +190,6 @@ func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPa
 		}
 	}()
 
-	if a.State.IsExiting() || ctx.Err() != nil {
-		return
-	}
-	if a.Cfg.GetActivePath() != targetRelPath {
-		return
-	}
-	if !a.KernelDeployer.IsKernelRunning() {
-		slog.Info("内核未就绪，跳过后台重载", "path", targetRelPath)
-		return
-	}
-	if a.State.IsActionBusy() {
-		slog.Info("跳过后台重载，系统繁忙", "path", targetRelPath)
-		return
-	}
-
-    if err := a.KernelDeployer.PrecheckProfile(ctx, targetRelPath, backgroundPrecheckTimeout); err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
-		}
-		slog.Error("后台订阅预检失败", "path", targetRelPath, "err", err)
-		return
-	}
-
 	if a.State.IsExiting() || ctx.Err() != nil || a.Cfg.GetActivePath() != targetRelPath {
 		return
 	}
@@ -237,15 +209,15 @@ func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPa
 		a.Presenter.ForcePushUIState()
 	}()
 
-	if a.Cfg.GetActivePath() != targetRelPath {
+	if a.State.IsExiting() || ctx.Err() != nil || a.Cfg.GetActivePath() != targetRelPath {
+		return
+	}
+	if !a.KernelDeployer.IsKernelRunning() {
+		slog.Info("内核未就绪，跳过后台重载", "path", targetRelPath)
 		return
 	}
 
 	if err := a.KernelDeployer.ReloadConfig(ctx); err != nil {
-		if errors.Is(err, errKernelNotReady) {
-			slog.Info("内核未就绪，跳过后台重载", "path", targetRelPath)
-			return
-		}
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return
 		}
@@ -278,10 +250,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 			})
 			a.State.ClearTunStarting()
 			a.State.ClearTunLost()
-
-			if a.ui != nil && !a.State.IsExiting() {
-				a.ui.ShowNotification("TUN 模式已关闭", res.RollbackReason)
-			}
+			a.showNotice("TUN 模式已关闭", res.RollbackReason)
 		}
 
 		if res.Diff.HasChanges() {
@@ -331,7 +300,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 
 		case event := <-a.kernelEventCh:
 			switch event.Type {
-            case domain.EventKernelReady:
+			case domain.EventKernelReady:
 				slog.Info("内核已就绪")
 				a.KernelDeployer.ClearRestartOrigin()
 				a.State.SetPhase(domain.PhaseRunning)
@@ -342,6 +311,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 
 				a.ForceSyncAPI()
 				a.Presenter.ForcePushUIState()
+				a.WebUIService.OnKernelReady()
 				continue
 
 			case domain.EventKernelStopped:
@@ -354,12 +324,13 @@ func (a *Application) eventLoop(ctx context.Context) {
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
 
-            case domain.EventKernelHalted:
+			case domain.EventKernelHalted:
 				slog.Warn("内核已暂停")
 				origin := a.KernelDeployer.LastRestartOrigin()
 				a.KernelDeployer.ClearRestartOrigin()
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
+				a.WebUIService.CancelPending()
 				if event.Err != nil && !a.State.IsExiting() && !errors.Is(event.Err, context.Canceled) {
 					a.showError(withActionOrigin(ctx, origin), "启动内核", userFacingMessage(event.Err))
 				}
