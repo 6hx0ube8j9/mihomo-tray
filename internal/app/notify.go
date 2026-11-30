@@ -64,7 +64,7 @@ var userVisibleErrors = []error{
 	webui.ErrWebView2Unavailable,
 	webui.ErrInvalidBrowserPath,
 	webui.ErrBrowserNotFound,
-	config.ErrTrayConfigInvalid,
+	config.ErrAppConfigInvalid,
 }
 
 func userFacingMessage(err error) string {
