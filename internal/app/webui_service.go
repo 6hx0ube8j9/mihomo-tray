@@ -1,10 +1,8 @@
 package app
 
 import (
-	"context"
 	"log/slog"
 	"sync"
-	"time"
 
 	"mihomo-tray/internal/config"
 	"mihomo-tray/internal/domain"
@@ -12,14 +10,22 @@ import (
 	"mihomo-tray/internal/webui"
 )
 
+type webUIPendingAction uint8
+
+const (
+	webUIPendingNone webUIPendingAction = iota
+	webUIPendingReload
+	webUIPendingReopen
+)
+
 type WebUIService struct {
 	cfg     *config.Manager
 	st      *state.RuntimeState
 	coreMgr *webui.Manager
 
-	reopenMu     sync.Mutex
-	reopenCancel context.CancelFunc
-	reopenGen    uint64
+	pendingMu        sync.Mutex
+	pending          webUIPendingAction
+	pendingForceSync func()
 }
 
 func NewWebUIService(cfg *config.Manager, st *state.RuntimeState, coreMgr *webui.Manager) *WebUIService {
@@ -67,29 +73,7 @@ func (s *WebUIService) ReloadIfActive() {
 	if !s.coreMgr.IsActive() {
 		return
 	}
-
-	reloadNow := func() {
-		if !s.coreMgr.IsActive() {
-			return
-		}
-		if err := s.coreMgr.Reload(); err != nil {
-			slog.Warn("刷新 Web 面板失败", "err", err)
-		}
-	}
-
-	if s.st.GetPhase() == domain.PhaseRunning {
-		go func() {
-			defer func() {
-				if r := recover(); r != nil {
-					slog.Error("刷新 Web 面板异常", "err", r)
-				}
-			}()
-			reloadNow()
-		}()
-		return
-	}
-
-	s.scheduleAfterKernelReady("刷新 Web 面板", reloadNow)
+	s.schedulePending(webUIPendingReload, nil)
 }
 
 func (s *WebUIService) ReopenIfActive(forceSync func()) {
@@ -97,64 +81,82 @@ func (s *WebUIService) ReopenIfActive(forceSync func()) {
 		return
 	}
 	s.coreMgr.Cleanup()
-
-	s.scheduleAfterKernelReady("恢复 Web 面板", func() {
-		if err := s.Open(forceSync, nil); err != nil {
-			slog.Warn("恢复 Web 面板失败", "err", err)
-		}
-	})
+	s.schedulePending(webUIPendingReopen, forceSync)
 }
 
-func (s *WebUIService) scheduleAfterKernelReady(actionName string, onReady func()) {
-	s.reopenMu.Lock()
-	if s.reopenCancel != nil {
-		s.reopenCancel()
-	}
-	s.reopenGen++
-	gen := s.reopenGen
-	ctx, cancel := context.WithCancel(context.Background())
-	s.reopenCancel = cancel
-	s.reopenMu.Unlock()
+func (s *WebUIService) OnKernelReady() {
+	s.pendingMu.Lock()
+	action := s.pending
+	forceSync := s.pendingForceSync
+	s.pending = webUIPendingNone
+	s.pendingForceSync = nil
+	s.pendingMu.Unlock()
 
+	if action == webUIPendingNone || s.st.IsExiting() {
+		return
+	}
+	s.executeAsync(action, forceSync)
+}
+
+func (s *WebUIService) CancelPending() {
+	s.pendingMu.Lock()
+	s.pending = webUIPendingNone
+	s.pendingForceSync = nil
+	s.pendingMu.Unlock()
+}
+
+func (s *WebUIService) schedulePending(action webUIPendingAction, forceSync func()) {
+	s.pendingMu.Lock()
+	if s.st.IsExiting() {
+		s.pending = webUIPendingNone
+		s.pendingForceSync = nil
+		s.pendingMu.Unlock()
+		return
+	}
+
+	if s.st.GetPhase() == domain.PhaseRunning {
+		s.pending = webUIPendingNone
+		s.pendingForceSync = nil
+		s.pendingMu.Unlock()
+		s.executeAsync(action, forceSync)
+		return
+	}
+
+	if action == webUIPendingReload && s.pending == webUIPendingReopen {
+		s.pendingMu.Unlock()
+		return
+	}
+
+	s.pending = action
+	s.pendingForceSync = forceSync
+	s.pendingMu.Unlock()
+}
+
+func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error(actionName+"异常", "err", r)
+				slog.Error("更新 Web 面板异常", "err", r)
 			}
-			cancel()
-			s.reopenMu.Lock()
-			if s.reopenGen == gen {
-				s.reopenCancel = nil
-			}
-			s.reopenMu.Unlock()
 		}()
 
 		if s.st.IsExiting() {
 			return
 		}
-		if s.st.GetPhase() == domain.PhaseRunning {
-			onReady()
-			return
-		}
 
-		ticker := time.NewTicker(200 * time.Millisecond)
-		defer ticker.Stop()
-
-		for i := 0; i < 60; i++ {
-			select {
-			case <-ctx.Done():
+		switch action {
+		case webUIPendingReload:
+			if !s.coreMgr.IsActive() {
 				return
-			case <-ticker.C:
-				if s.st.IsExiting() {
-					return
-				}
-				if s.st.GetPhase() == domain.PhaseRunning {
-					onReady()
-					return
-				}
+			}
+			if err := s.coreMgr.Reload(); err != nil {
+				slog.Warn("刷新 Web 面板失败", "err", err)
+			}
+		case webUIPendingReopen:
+			if err := s.Open(forceSync, nil); err != nil {
+				slog.Warn("恢复 Web 面板失败", "err", err)
 			}
 		}
-		slog.Warn("等待内核就绪超时，未"+actionName)
 	}()
 }
 
