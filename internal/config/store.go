@@ -15,7 +15,7 @@ import (
 	"mihomo-tray/internal/fs"
 )
 
-var ErrTrayConfigInvalid = errors.New("应用配置文件格式错误，请检查 JSON 语法")
+var ErrAppConfigInvalid = fmt.Errorf("%s 存在错误，请检查 JSON 语法", domain.AppConfigName)
 
 type Manager struct {
 	baseDir string
@@ -105,7 +105,7 @@ func (m *Manager) ReloadFromDisk() error {
 
 	newCfg := newDefaultConfigForDecode()
 	if err := json.Unmarshal(content, &newCfg); err != nil {
-		return fmt.Errorf("%w: %v", ErrTrayConfigInvalid, err)
+		return fmt.Errorf("%w: %v", ErrAppConfigInvalid, err)
 	}
 
 	isTainted := applyDefaults(&newCfg)
