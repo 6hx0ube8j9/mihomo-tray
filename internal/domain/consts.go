@@ -101,9 +101,8 @@ const (
 )
 
 type KernelEvent struct {
-	Type   KernelEventType
-	Origin ActionOrigin
-	Err    error
+	Type KernelEventType
+	Err  error
 }
 
 // ================= 默认配置策略 =================
