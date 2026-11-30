@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -274,17 +273,30 @@ func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetc
 }
 
 func (m *Manager) CommitRemoteProfile(tempPath string, targetRelPath string, item domain.ProfileItem, requireExists bool) error {
-	_, exists := m.GetProfileByPath(item.Path)
+	m.ioMu.Lock()
+	defer m.ioMu.Unlock()
+
+	m.mu.RLock()
+	foundIdx := -1
+	for i, p := range m.data.Profiles.Items {
+		if p.Path == item.Path {
+			foundIdx = i
+			break
+		}
+	}
+	itemCount := len(m.data.Profiles.Items)
+	m.mu.RUnlock()
+
 	if requireExists {
-		if !exists {
+		if foundIdx < 0 {
 			return ErrProfileNotFound
 		}
 	} else {
-		if exists {
+		if foundIdx >= 0 {
 			return ErrProfileNameConflict
 		}
-		if err := m.CheckProfileLimit(); err != nil {
-			return err
+		if itemCount >= domain.MaxProfileCount {
+			return ErrProfileLimitExceeded
 		}
 	}
 
@@ -293,37 +305,14 @@ func (m *Manager) CommitRemoteProfile(tempPath string, targetRelPath string, ite
 		return fmt.Errorf("更新配置失败: %w", err)
 	}
 
-	var commitErr error
-	m.TryUpdate(func(cfg *domain.TrayConfig) bool {
-		if requireExists {
-			for i, p := range cfg.Profiles.Items {
-				if p.Path == item.Path {
-					cfg.Profiles.Items[i] = item
-					return true
-				}
-			}
-			commitErr = ErrProfileNotFound
-			return false
-		}
-
-		for _, p := range cfg.Profiles.Items {
-			if p.Path == item.Path {
-				commitErr = ErrProfileNameConflict
-				return false
-			}
-		}
-		if len(cfg.Profiles.Items) >= domain.MaxProfileCount {
-			commitErr = ErrProfileLimitExceeded
-			return false
-		}
-		cfg.Profiles.Items = append(cfg.Profiles.Items, item)
-		return true
-	})
-
-	if commitErr != nil {
-		_ = os.Remove(targetAbs)
-		return commitErr
+	m.mu.Lock()
+	if requireExists {
+		m.data.Profiles.Items[foundIdx] = item
+	} else {
+		m.data.Profiles.Items = append(m.data.Profiles.Items, item)
 	}
+	m.mu.Unlock()
 
+	m.flushIOLocked()
 	return nil
 }
