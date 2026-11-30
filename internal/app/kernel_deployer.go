@@ -58,57 +58,8 @@ func (d *KernelDeployer) WriteMinimalConfig() error {
 	return d.commitRuntimeYAML(prep)
 }
 
-func (d *KernelDeployer) PrecheckProfile(ctx context.Context, targetRelPath string, timeout time.Duration) error {
-	prep, err := d.prepareYAML(targetRelPath)
-	if err != nil {
-		return err
-	}
-	if targetRelPath == "" {
-		return nil
-	}
-	return core.TestConfig(ctx, core.GetKernelPath(d.cfg.BaseDir()), d.cfg.BaseDir(), prep.YAML, timeout)
-}
-
 func (d *KernelDeployer) ReloadConfig(ctx context.Context) error {
-	activePath := d.cfg.GetActivePath()
-	prep, err := d.prepareYAML(activePath)
-	if err != nil {
-		return err
-	}
-
-	if !d.IsKernelRunning() {
-		if activePath != "" {
-			if err := d.validatePrepared(ctx, prep); err != nil {
-				return err
-			}
-		}
-		if err := d.commitRuntimeYAML(prep); err != nil {
-			return err
-		}
-		d.restartProcess(ctx)
-		if activePath != "" {
-			slog.Info("重载配置并启动内核", "path", activePath)
-		} else {
-			slog.Info("重载配置并启动内核")
-		}
-		return nil
-	}
-
-	if err := d.api.ForceReloadKernel(ctx, string(prep.YAML)); err != nil {
-		return err
-	}
-
-	if err := d.commitRuntimeYAML(prep); err != nil {
-		return err
-	}
-
-	if activePath != "" {
-		slog.Info("重载配置成功", "path", activePath)
-	} else {
-		slog.Info("重载配置成功")
-	}
-
-	return nil
+	return d.apply(ctx, d.cfg.GetActivePath(), "重载配置", false, nil)
 }
 
 func (d *KernelDeployer) RestartKernel(ctx context.Context) error {
@@ -133,6 +84,10 @@ func (d *KernelDeployer) RestartKernel(ctx context.Context) error {
 }
 
 func (d *KernelDeployer) DeployAndApply(ctx context.Context, targetRelPath, actionDesc string, onCommitted func()) error {
+	return d.apply(ctx, targetRelPath, actionDesc, true, onCommitted)
+}
+
+func (d *KernelDeployer) apply(ctx context.Context, targetRelPath, actionDesc string, allowRestartFallback bool, onCommitted func()) error {
 	prep, err := d.prepareYAML(targetRelPath)
 	if err != nil {
 		return err
@@ -149,6 +104,10 @@ func (d *KernelDeployer) DeployAndApply(ctx context.Context, targetRelPath, acti
 			}
 			logProfileApplied(actionDesc, targetRelPath)
 			return nil
+		}
+
+		if !allowRestartFallback {
+			return reloadErr
 		}
 
 		var apiErr *core.APIError
