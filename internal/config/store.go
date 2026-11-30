@@ -45,7 +45,7 @@ func (m *Manager) LoadAndInitMemory() {
 	m.ioMu.Lock()
 	defer m.ioMu.Unlock()
 
-	cfgPath := filepath.Join(m.baseDir, domain.TrayConfigName)
+	cfgPath := filepath.Join(m.baseDir, domain.AppConfigName)
 	loaded := newDefaultConfigForDecode()
 	isTainted := false
 
@@ -91,7 +91,7 @@ func (m *Manager) ReloadFromDisk() error {
 	m.ioMu.Lock()
 	defer m.ioMu.Unlock()
 
-	jsonPath := filepath.Join(m.baseDir, domain.TrayConfigName)
+	jsonPath := filepath.Join(m.baseDir, domain.AppConfigName)
 	content, err := os.ReadFile(jsonPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -179,7 +179,7 @@ func (m *Manager) writeDiskIOLocked(snapshotBytes []byte) {
 		return
 	}
 
-	cfgPath := filepath.Join(m.baseDir, domain.TrayConfigName)
+	cfgPath := filepath.Join(m.baseDir, domain.AppConfigName)
 	if err := fs.WriteAtomic(cfgPath, snapshotBytes); err != nil {
 		slog.Error("应用配置落盘失败", "err", err)
 		return
