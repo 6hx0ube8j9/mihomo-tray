@@ -7,23 +7,22 @@ import (
 	"mihomo-tray/internal/config"
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 type Presenter struct {
 	cfg      *config.Manager
 	st       *state.RuntimeState
-	platform *Platform
 	notifyCh chan struct{}
 
 	lastUIState domain.UIState
 	mu          sync.RWMutex
 }
 
-func NewPresenter(cfg *config.Manager, st *state.RuntimeState, platform *Platform, notifyCh chan struct{}) *Presenter {
+func NewPresenter(cfg *config.Manager, st *state.RuntimeState, notifyCh chan struct{}) *Presenter {
 	return &Presenter{
 		cfg:         cfg,
 		st:          st,
-		platform:    platform,
 		notifyCh:    notifyCh,
 		lastUIState: domain.UIState{IconState: domain.IconStop},
 	}
@@ -44,7 +43,7 @@ func (p *Presenter) calculateUIStateLocked() domain.UIState {
 		WebOpenMode:        cfg.General.WebOpenMode,
 		RemoteWebUI:        cfg.General.RemoteWebUI,
 		AllowLan:           cfg.Config.AllowLan,
-		IsAdmin:            p.platform.IsAdmin(),
+		IsAdmin:            sys.IsAdmin(),
 		SystemTheme:        p.st.GetSystemTheme(),
 
 		MixedPort: cfg.Config.MixedPort,
