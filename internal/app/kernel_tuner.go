@@ -123,7 +123,7 @@ func (t *KernelTuner) SwitchMode(ctx context.Context, mode string) error {
 }
 
 func (t *KernelTuner) ToggleAllowLan(ctx context.Context, enable bool) error {
-	if enable == t.cfg.GetConfig().Config.AllowLan
+	if enable == t.cfg.GetConfig().Config.AllowLan {
 		return nil
 	}
 
@@ -131,7 +131,6 @@ func (t *KernelTuner) ToggleAllowLan(ctx context.Context, enable bool) error {
 		return t.api.UpdateAllowLan(reqCtx, enable)
 	}, func() {
 		t.cfg.Update(func(c *domain.TrayConfig) {
-			b := enable
 			c.Config.AllowLan = enable
 		})
 	})
@@ -162,7 +161,6 @@ func (t *KernelTuner) ApplyPortConfig(ctx context.Context, mixed, socks, httpPor
 
 	commit := func() {
 		t.cfg.Update(func(c *domain.TrayConfig) {
-			m, sk, h := mixed, socks, httpPort
 			c.Config.MixedPort = mixed
 			c.Config.SocksPort = socks
 			c.Config.Port = httpPort
