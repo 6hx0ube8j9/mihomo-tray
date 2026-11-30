@@ -281,18 +281,11 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 		if cPath == "" {
 			return fail(f.pathEdit, "请输入自定义浏览器路径")
 		}
-		info, ok := browser.Probe(cPath, f.baseDir)
-		if !ok {
+		if !browser.IsExecutable(cPath, f.baseDir) {
 			return fail(f.pathEdit, "浏览器路径无效或文件不存在")
 		}
-		switch {
-		case mode == domain.WebOpenModeApp && info.Family != browser.FamilyChromium:
+		if mode == domain.WebOpenModeApp && !browser.IsChromium(cPath, f.baseDir) {
 			if !RunConfirmDialog(dlg, "提示", "应用模式仅支持 Chromium 浏览器，是否继续保存？") {
-				f.pathEdit.SetFocus()
-				return false
-			}
-		case info.Family == browser.FamilyUnknown:
-			if !RunConfirmDialog(dlg, "提示", "未识别为常见浏览器程序，是否继续保存？") {
 				f.pathEdit.SetFocus()
 				return false
 			}
