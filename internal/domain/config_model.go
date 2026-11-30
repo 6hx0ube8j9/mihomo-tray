@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,36 +15,36 @@ type TrayConfig struct {
 }
 
 type GeneralConfig struct {
-	Autostart            *bool   `json:"autostart"`
-	RunAsAdmin           bool    `json:"run_as_admin"`
-	WebOpenMode          *string `json:"web_open_mode"`
-	RemoteWebUI          *bool   `json:"remote_webui"`
-	RemoteWebUIURL       *string `json:"remote_webui_url"`
-	CustomBrowserEnabled *bool   `json:"custom_browser_enabled"`
-	CustomBrowserPath    *string `json:"custom_browser_path"`
-	TrayLogLevel         string  `json:"tray_log_level"`
-	SystemProxy          *bool   `json:"system_proxy"`
+	Autostart            bool   `json:"autostart"`
+	RunAsAdmin           bool   `json:"run_as_admin"`
+	WebOpenMode          string `json:"web_open_mode"`
+	RemoteWebUI          bool   `json:"remote_webui"`
+	RemoteWebUIURL       string `json:"remote_webui_url"`
+	CustomBrowserEnabled bool   `json:"custom_browser_enabled"`
+	CustomBrowserPath    string `json:"custom_browser_path"`
+	TrayLogLevel         string `json:"tray_log_level"`
+	SystemProxy          bool   `json:"system_proxy"`
 }
 
 type KernelConfig struct {
-	MixedPort *int `json:"mixed-port"`
-	Port      *int `json:"port"`
-	SocksPort *int `json:"socks-port"`
+	MixedPort int `json:"mixed-port"`
+	Port      int `json:"port"`
+	SocksPort int `json:"socks-port"`
 
 	Mode         string `json:"mode"`
 	LogLevel     string `json:"log-level"`
-	AllowLan     *bool  `json:"allow-lan"`
-	UnifiedDelay *bool  `json:"unified-delay"`
+	AllowLan     bool   `json:"allow-lan"`
+	UnifiedDelay bool   `json:"unified-delay"`
 
-	GeoAutoUpdate     *bool         `json:"geo-auto-update"`
-	GeoUpdateInterval *int          `json:"geo-update-interval"`
+	GeoAutoUpdate     bool          `json:"geo-auto-update"`
+	GeoUpdateInterval int           `json:"geo-update-interval"`
 	GeoXURL           GeoXURLConfig `json:"geox-url"`
 
-	ExternalController string  `json:"external-controller"`
-	Secret             *string `json:"secret"`
-	ExternalUI         string  `json:"external-ui"`
-	ExternalUIURL      *string `json:"external-ui-url"`
-	ExternalUIName     string  `json:"external-ui-name"`
+	ExternalController string `json:"external-controller"`
+	Secret             string `json:"secret"`
+	ExternalUI         string `json:"external-ui"`
+	ExternalUIURL      string `json:"external-ui-url"`
+	ExternalUIName     string `json:"external-ui-name"`
 
 	ExternalControllerPipe string `json:"-"`
 
@@ -59,7 +60,7 @@ type GeoXURLConfig struct {
 }
 
 type CorsConfig struct {
-	AllowPrivateNetwork *bool    `json:"allow-private-network"`
+	AllowPrivateNetwork bool     `json:"allow-private-network"`
 	AllowOrigins        []string `json:"allow-origins"`
 }
 
@@ -96,76 +97,65 @@ type FetchResult struct {
 	UsedDirectFallback bool
 }
 
-func clonePtr[T any](p *T) *T {
-	if p == nil {
-		return nil
+func DefaultTrayConfig() TrayConfig {
+	return TrayConfig{
+		General: GeneralConfig{
+			Autostart:            DefaultAutostart,
+			WebOpenMode:          DefaultWebOpenMode,
+			RemoteWebUI:          DefaultRemoteWebUI,
+			RemoteWebUIURL:       DefaultRemoteWebUIURL,
+			CustomBrowserEnabled: DefaultCustomBrowserEnabled,
+			TrayLogLevel:         DefaultTrayLogLevel,
+			SystemProxy:          DefaultSystemProxy,
+		},
+		Config: KernelConfig{
+			MixedPort:              DefaultMixedPort,
+			Port:                   DefaultPort,
+			SocksPort:              DefaultSocksPort,
+			Mode:                   DefaultMode,
+			LogLevel:               DefaultLogLevel,
+			AllowLan:               DefaultAllowLan,
+			UnifiedDelay:           DefaultUnifiedDelay,
+			GeoAutoUpdate:          DefaultGeoAutoUpdate,
+			GeoUpdateInterval:      DefaultGeoUpdateInterval,
+			GeoXURL: GeoXURLConfig{
+				MMDB:    DefaultGeoXURLMMDB,
+				ASN:     DefaultGeoXURLASN,
+				GeoIP:   DefaultGeoXURLGeoIP,
+				GeoSite: DefaultGeoXURLGeoSite,
+			},
+			ExternalController:     DefaultExternalController,
+			ExternalUI:             DefaultExternalUI,
+			ExternalUIURL:          DefaultExternalUIURL,
+			ExternalUIName:         DefaultExternalUIName,
+			ExternalControllerPipe: IPCNamedPipe,
+			ExternalControllerCors: CorsConfig{
+				AllowPrivateNetwork: DefaultAllowPrivateNetwork,
+				AllowOrigins:        slices.Clone(DefaultAllowOrigins),
+			},
+			Tun: TunConfig{
+				Enable: DefaultTunEnable,
+			},
+		},
+		Profiles: ProfileManager{
+			Items: []ProfileItem{},
+		},
 	}
-	v := *p
-	return &v
-}
-
-func effectiveInt(p *int, def int) int {
-	if p == nil {
-		return def
-	}
-	return *p
 }
 
 func (c TrayConfig) Clone() TrayConfig {
 	out := c
-
-	out.General.Autostart = clonePtr(c.General.Autostart)
-	out.General.WebOpenMode = clonePtr(c.General.WebOpenMode)
-	out.General.RemoteWebUI = clonePtr(c.General.RemoteWebUI)
-	out.General.RemoteWebUIURL = clonePtr(c.General.RemoteWebUIURL)
-	out.General.CustomBrowserEnabled = clonePtr(c.General.CustomBrowserEnabled)
-	out.General.CustomBrowserPath = clonePtr(c.General.CustomBrowserPath)
-	out.General.SystemProxy = clonePtr(c.General.SystemProxy)
-
-	out.Config.MixedPort = clonePtr(c.Config.MixedPort)
-	out.Config.Port = clonePtr(c.Config.Port)
-	out.Config.SocksPort = clonePtr(c.Config.SocksPort)
-	out.Config.AllowLan = clonePtr(c.Config.AllowLan)
-	out.Config.UnifiedDelay = clonePtr(c.Config.UnifiedDelay)
-	out.Config.GeoAutoUpdate = clonePtr(c.Config.GeoAutoUpdate)
-	out.Config.GeoUpdateInterval = clonePtr(c.Config.GeoUpdateInterval)
-	out.Config.Secret = clonePtr(c.Config.Secret)
-	out.Config.ExternalUIURL = clonePtr(c.Config.ExternalUIURL)
-	out.Config.ExternalControllerCors.AllowPrivateNetwork = clonePtr(c.Config.ExternalControllerCors.AllowPrivateNetwork)
-
-	if c.Config.ExternalControllerCors.AllowOrigins != nil {
-		origins := make([]string, len(c.Config.ExternalControllerCors.AllowOrigins))
-		copy(origins, c.Config.ExternalControllerCors.AllowOrigins)
-		out.Config.ExternalControllerCors.AllowOrigins = origins
-	}
-
-	if c.Profiles.Items != nil {
-		items := make([]ProfileItem, len(c.Profiles.Items))
-		copy(items, c.Profiles.Items)
-		out.Profiles.Items = items
-	}
-
+	out.Config.ExternalControllerCors.AllowOrigins = slices.Clone(c.Config.ExternalControllerCors.AllowOrigins)
+	out.Profiles.Items = slices.Clone(c.Profiles.Items)
 	return out
 }
 
-func (c TrayConfig) EffectiveMixedPort() int {
-	return effectiveInt(c.Config.MixedPort, DefaultMixedPort)
-}
-
-func (c TrayConfig) EffectivePort() int {
-	return effectiveInt(c.Config.Port, DefaultPort)
-}
-
-func (c TrayConfig) EffectiveSocksPort() int {
-	return effectiveInt(c.Config.SocksPort, DefaultSocksPort)
-}
-
 func (c TrayConfig) EffectiveSystemProxyPort() (int, bool) {
-	if port := c.EffectiveMixedPort(); port > 0 {
-		return port, true
+	if c.Config.MixedPort > 0 {
+		return c.Config.MixedPort, true
 	}
-	if port := c.EffectivePort(); port > 0 {
-		return port, true
+	if c.Config.Port > 0 {
+		return c.Config.Port, true
 	}
 	return 0, false
 }
@@ -178,71 +168,24 @@ func (c TrayConfig) EffectiveSystemProxyPortStr() (string, bool) {
 	return strconv.Itoa(port), true
 }
 
-func (c TrayConfig) EffectiveSecret() string {
-	if c.Config.Secret == nil {
-		return ""
-	}
-	return *c.Config.Secret
-}
-
-func (c TrayConfig) EffectiveAllowLan() bool {
-	if c.Config.AllowLan == nil {
-		return DefaultAllowLan
-	}
-	return *c.Config.AllowLan
-}
-
-func (c TrayConfig) EffectiveExternalController() string {
-	if addr := strings.TrimSpace(c.Config.ExternalController); addr != "" {
-		return addr
-	}
-	return DefaultExternalController
-}
-
-func (c TrayConfig) EffectiveRemoteWebUIURL() string {
-	if c.General.RemoteWebUIURL != nil {
-		if u := strings.TrimSpace(*c.General.RemoteWebUIURL); u != "" {
-			return u
-		}
-	}
-	return DefaultRemoteWebUIURL
-}
-
-func (c TrayConfig) EffectiveWebOpenMode() string {
-	if c.General.WebOpenMode == nil {
-		return DefaultWebOpenMode
-	}
-	return NormalizeWebOpenMode(*c.General.WebOpenMode)
-}
-
-func (c TrayConfig) IsSystemProxyEnabled() bool {
-	return c.General.SystemProxy != nil && *c.General.SystemProxy
-}
-
-func (c TrayConfig) IsAutostartEnabled() bool {
-	return c.General.Autostart != nil && *c.General.Autostart
-}
-
-func (c TrayConfig) IsRemoteWebUIEnabled() bool {
-	return c.General.RemoteWebUI != nil && *c.General.RemoteWebUI
-}
-
 func (c TrayConfig) ControllerSettings() ControllerSettings {
-	var customPath string
-	if c.General.CustomBrowserPath != nil {
-		customPath = strings.TrimSpace(*c.General.CustomBrowserPath)
+	addr := strings.TrimSpace(c.Config.ExternalController)
+	if addr == "" {
+		addr = DefaultExternalController
 	}
-
-	customEnabled := c.General.CustomBrowserEnabled != nil &&
-		*c.General.CustomBrowserEnabled &&
-		customPath != ""
+	remoteURL := strings.TrimSpace(c.General.RemoteWebUIURL)
+	if remoteURL == "" {
+		remoteURL = DefaultRemoteWebUIURL
+	}
+	customPath := strings.TrimSpace(c.General.CustomBrowserPath)
+	customEnabled := c.General.CustomBrowserEnabled && customPath != ""
 
 	return ControllerSettings{
-		Addr:                 c.EffectiveExternalController(),
-		Secret:               c.EffectiveSecret(),
-		RemoteWebUI:          c.IsRemoteWebUIEnabled(),
-		RemoteWebUIURL:       c.EffectiveRemoteWebUIURL(),
-		WebOpenMode:          c.EffectiveWebOpenMode(),
+		Addr:                 addr,
+		Secret:               c.Config.Secret,
+		RemoteWebUI:          c.General.RemoteWebUI,
+		RemoteWebUIURL:       remoteURL,
+		WebOpenMode:          NormalizeWebOpenMode(c.General.WebOpenMode),
 		CustomBrowserEnabled: customEnabled,
 		CustomBrowserPath:    customPath,
 	}
