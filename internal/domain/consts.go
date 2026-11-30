@@ -6,7 +6,7 @@ const (
 	HostTitle           = "SysTrayHost"
 	KernelExeName       = "mihomo.exe"
 	RuntimeConfigName   = "config.yaml"
-	TrayConfigName      = "mihomo-tray.json"
+	AppConfigName       = "mihomo-tray.json"
 	ProfilesDir         = "profiles"
 	WebCacheDir         = "webcache"
 	WebViewCacheDirName = "webview2"
