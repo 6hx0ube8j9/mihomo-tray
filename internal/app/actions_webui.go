@@ -6,6 +6,7 @@ import (
 	"mihomo-tray/internal/browser"
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 // ============================================================================
@@ -129,7 +130,7 @@ func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICo
 		return
 	}
 
-	if err := a.Platform.WriteClipboard(secret); err != nil {
+	if err := sys.WriteToClipboard(secret); err != nil {
 		a.notifyError(ctx, "写入剪贴板", err)
 		return
 	}
