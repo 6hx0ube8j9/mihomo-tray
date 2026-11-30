@@ -15,18 +15,29 @@ import (
 )
 
 const (
-	pipeWaitDelay      = 2 * time.Second
-	killWaitExitBudget = 3 * time.Second
+	pipeWaitDelay       = 2 * time.Second
+	gracefulStopTimeout = 1500 * time.Millisecond
+	killWaitExitBudget  = 3 * time.Second
 )
+
+var closedDoneCh = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
+
+type procSession struct {
+	cmd     *exec.Cmd
+	job     *sys.Job
+	pid     uint32
+	done    chan struct{}
+	waitErr error
+}
 
 type ProcessRunner struct {
 	exePath string
-	exeName string
 
-	activeJob    *sys.Job
-	activeCmd    *exec.Cmd
-	waitDone     chan struct{}
-	currentPid   atomic.Uint32
+	active       *procSession
 	isKilledByUs atomic.Bool
 
 	mu     sync.Mutex
@@ -40,23 +51,22 @@ func NewProcessRunner(exePath string) *ProcessRunner {
 	if absPath, err := filepath.Abs(exePath); err == nil {
 		exePath = absPath
 	}
-	exePath = filepath.Clean(exePath)
 	return &ProcessRunner{
-		exePath: exePath,
-		exeName: filepath.Base(exePath),
+		exePath: filepath.Clean(exePath),
+	}
+}
+
+func terminateProcess(cmd *exec.Cmd, job *sys.Job) {
+	if job != nil {
+		_ = job.Terminate(0)
+	}
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
 	}
 }
 
 func (r *ProcessRunner) Close() {
 	r.Kill()
-	r.mu.Lock()
-	job := r.activeJob
-	r.activeJob = nil
-	r.mu.Unlock()
-	if job != nil {
-		_ = job.Terminate(0)
-		_ = job.Close()
-	}
 }
 
 func (r *ProcessRunner) CleanupOrphans() {
@@ -90,61 +100,66 @@ func (r *ProcessRunner) Start(workDir, targetExe string, args []string, out io.W
 		job.Assign(cmd.Process.Pid)
 	}
 
+	sess := &procSession{
+		cmd:  cmd,
+		job:  job,
+		pid:  uint32(cmd.Process.Pid),
+		done: make(chan struct{}),
+	}
+
 	r.mu.Lock()
-	r.activeCmd = cmd
-	r.activeJob = job
-	r.waitDone = nil
-	r.currentPid.Store(uint32(cmd.Process.Pid))
 	r.isKilledByUs.Store(false)
+	r.active = sess
 	r.mu.Unlock()
+
+	go func() {
+		waitErr := cmd.Wait()
+		sess.waitErr = waitErr
+
+		if job != nil {
+			_ = job.Terminate(0)
+			_ = job.Close()
+		} else if errors.Is(waitErr, exec.ErrWaitDelay) {
+			r.CleanupOrphans()
+		}
+
+		close(sess.done)
+	}()
+
 	return nil
 }
 
 func (r *ProcessRunner) Wait(ctx context.Context) error {
 	r.mu.Lock()
-	cmd := r.activeCmd
-	if cmd == nil {
-		r.mu.Unlock()
+	sess := r.active
+	r.mu.Unlock()
+
+	if sess == nil {
 		return nil
 	}
-	waitDone := make(chan struct{})
-	r.waitDone = waitDone
-	r.mu.Unlock()
 
-	cancelWatch := make(chan struct{})
-	go func() {
+	select {
+	case <-sess.done:
+	case <-ctx.Done():
+		r.Kill()
 		select {
-		case <-ctx.Done():
-			r.Kill()
-		case <-cancelWatch:
+		case <-sess.done:
+		default:
+			return ctx.Err()
 		}
-	}()
-
-	err := cmd.Wait()
-	close(cancelWatch)
-
-	r.mu.Lock()
-	job := r.activeJob
-	r.activeCmd = nil
-	r.activeJob = nil
-	r.waitDone = nil
-	r.currentPid.Store(0)
-	r.mu.Unlock()
-
-	if job != nil {
-		_ = job.Terminate(0)
-		_ = job.Close()
-	} else if errors.Is(err, exec.ErrWaitDelay) {
-		r.CleanupOrphans()
 	}
 
-	close(waitDone)
+	r.mu.Lock()
+	if r.active == sess {
+		r.active = nil
+	}
+	r.mu.Unlock()
 
-	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
+	err := sess.waitErr
+	if errors.Is(err, exec.ErrWaitDelay) && sess.cmd.ProcessState != nil && sess.cmd.ProcessState.ExitCode() == 0 {
 		slog.Info("内核已退出，准备重新接管")
 		return nil
 	}
-
 	return err
 }
 
@@ -153,63 +168,58 @@ func (r *ProcessRunner) Kill() {
 	defer r.killMu.Unlock()
 
 	r.mu.Lock()
-	cmd := r.activeCmd
-	job := r.activeJob
-	waitDone := r.waitDone
-	pid := r.currentPid.Load()
+	sess := r.active
+	r.mu.Unlock()
 
-	if cmd == nil || cmd.Process == nil || pid == 0 {
-		r.mu.Unlock()
+	if sess == nil {
 		return
 	}
 
+	select {
+	case <-sess.done:
+		return
+	default:
+	}
+
 	r.isKilledByUs.Store(true)
-	r.mu.Unlock()
 
-	forceKill := func() {
-		if job != nil {
-			_ = job.Terminate(0)
-		}
-		_ = cmd.Process.Kill()
-		if sys.IsPidRunning(pid, r.exeName) {
-			sys.HardKill(pid)
-		}
-	}
-
-	if !sys.IsPidRunning(pid, r.exeName) {
-		forceKill()
-	} else if err := sys.SendCtrlBreak(pid); err != nil {
-		forceKill()
-	} else {
-		exited := false
-		for i := 0; i < 30; i++ {
-			if !sys.IsPidRunning(pid, r.exeName) {
-				exited = true
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-
-		if !exited {
-			forceKill()
-		} else if job != nil {
-			_ = job.Terminate(0)
-		}
-	}
-
-	if waitDone != nil {
+	if err := sys.SendCtrlBreak(sess.pid); err == nil {
+		graceTimer := time.NewTimer(gracefulStopTimeout)
 		select {
-		case <-waitDone:
-		case <-time.After(killWaitExitBudget):
+		case <-sess.done:
+			graceTimer.Stop()
+			return
+		case <-graceTimer.C:
 		}
-	} else {
-		time.Sleep(100 * time.Millisecond)
+	}
+
+	terminateProcess(sess.cmd, sess.job)
+
+	exitTimer := time.NewTimer(killWaitExitBudget)
+	defer exitTimer.Stop()
+	select {
+	case <-sess.done:
+	case <-exitTimer.C:
 	}
 }
 
+func (r *ProcessRunner) Done() <-chan struct{} {
+	r.mu.Lock()
+	sess := r.active
+	r.mu.Unlock()
+	if sess == nil {
+		return closedDoneCh
+	}
+	return sess.done
+}
+
 func (r *ProcessRunner) IsRunning() bool {
-	pid := r.currentPid.Load()
-	return pid != 0 && sys.IsPidRunning(pid, r.exeName)
+	select {
+	case <-r.Done():
+		return false
+	default:
+		return true
+	}
 }
 
 func (r *ProcessRunner) IsKilledByUs() bool {
