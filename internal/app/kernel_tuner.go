@@ -96,11 +96,12 @@ func (t *KernelTuner) ToggleTun(ctx context.Context, enable bool) error {
 	} else if t.st.GetPhase() != domain.PhaseRunning {
 		return errKernelNotReady
 	}
-
-	return t.syncAPI(ctx, func(reqCtx context.Context) error {
+	
+    return t.syncAPI(ctx, func(reqCtx context.Context) error {
 		return t.api.UpdateTun(reqCtx, enable, t.st.GetActualTunDevice())
 	}, func() {
 		t.cfg.Update(func(c *domain.TrayConfig) { c.Config.Tun.Enable = enable })
+		t.st.ClearTunLost()
 		if enable {
 			t.st.SetTunRequestedTime(time.Now())
 		} else {
