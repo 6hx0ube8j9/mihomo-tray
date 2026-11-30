@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"mihomo-tray/internal/config"
@@ -13,20 +14,19 @@ import (
 )
 
 type KernelDeployer struct {
-	cfg       *config.Manager
-	st        *state.RuntimeState
-	kernel    *core.KernelManager
-	api       *core.APIClient
-	validator *core.Validator
+	cfg               *config.Manager
+	st                *state.RuntimeState
+	kernel            *core.KernelManager
+	api               *core.APIClient
+	lastRestartOrigin atomic.Uint32
 }
 
 func NewKernelDeployer(cfg *config.Manager, st *state.RuntimeState, kernel *core.KernelManager, api *core.APIClient) *KernelDeployer {
 	return &KernelDeployer{
-		cfg:       cfg,
-		st:        st,
-		kernel:    kernel,
-		api:       api,
-		validator: core.NewValidator(),
+		cfg:    cfg,
+		st:     st,
+		kernel: kernel,
+		api:    api,
 	}
 }
 
@@ -34,8 +34,12 @@ func (d *KernelDeployer) IsKernelRunning() bool {
 	return d.st.GetPhase() == domain.PhaseRunning && !d.kernel.IsPaused()
 }
 
-func (d *KernelDeployer) StopValidation() {
-	d.validator.Stop()
+func (d *KernelDeployer) LastRestartOrigin() domain.ActionOrigin {
+	return domain.ActionOrigin(d.lastRestartOrigin.Load())
+}
+
+func (d *KernelDeployer) ClearRestartOrigin() {
+	d.lastRestartOrigin.Store(uint32(domain.OriginSystem))
 }
 
 func (d *KernelDeployer) PrepareBootConfig() error {
@@ -47,7 +51,6 @@ func (d *KernelDeployer) PrepareBootConfig() error {
 }
 
 func (d *KernelDeployer) WriteMinimalConfig() error {
-	d.validator.Stop()
 	prep, err := d.prepareYAML("")
 	if err != nil {
 		return err
@@ -63,7 +66,7 @@ func (d *KernelDeployer) PrecheckProfile(ctx context.Context, targetRelPath stri
 	if targetRelPath == "" {
 		return nil
 	}
-	return d.validator.ValidateFull(ctx, core.GetKernelPath(d.cfg.BaseDir()), d.cfg.BaseDir(), prep.YAML, timeout)
+	return core.TestConfig(ctx, core.GetKernelPath(d.cfg.BaseDir()), d.cfg.BaseDir(), prep.YAML, timeout)
 }
 
 func (d *KernelDeployer) ReloadConfig(ctx context.Context) error {
@@ -91,12 +94,10 @@ func (d *KernelDeployer) ReloadConfig(ctx context.Context) error {
 		return nil
 	}
 
-	d.validator.Stop()
 	if err := d.api.ForceReloadKernel(ctx, string(prep.YAML)); err != nil {
 		return err
 	}
 
-	d.validator.MarkValid(prep.YAML)
 	if err := d.commitRuntimeYAML(prep); err != nil {
 		return err
 	}
@@ -138,10 +139,8 @@ func (d *KernelDeployer) DeployAndApply(ctx context.Context, targetRelPath, acti
 	}
 
 	if d.IsKernelRunning() {
-		d.validator.Stop()
 		reloadErr := d.api.ForceReloadKernel(ctx, string(prep.YAML))
 		if reloadErr == nil {
-			d.validator.MarkValid(prep.YAML)
 			if err := d.commitRuntimeYAML(prep); err != nil {
 				return err
 			}
@@ -189,14 +188,13 @@ func logProfileApplied(actionDesc, path string) {
 }
 
 func (d *KernelDeployer) restartProcess(ctx context.Context) {
-	d.validator.Stop()
-
 	cfg := d.cfg.GetConfig()
 	if cfg.Config.Tun.Enable {
 		d.st.SetTunRequestedTime(time.Now())
 	}
+	d.lastRestartOrigin.Store(uint32(actionOriginFrom(ctx)))
 	d.st.SetPhase(domain.PhaseInitializing)
-	d.kernel.Restart(actionOriginFrom(ctx))
+	d.kernel.Restart()
 }
 
 func (d *KernelDeployer) prepareYAML(targetRelPath string) (*core.ComposeResult, error) {
@@ -209,7 +207,7 @@ func (d *KernelDeployer) prepareYAML(targetRelPath string) (*core.ComposeResult,
 }
 
 func (d *KernelDeployer) validatePrepared(ctx context.Context, prep *core.ComposeResult) error {
-	return d.validator.Validate(ctx, core.GetKernelPath(d.cfg.BaseDir()), d.cfg.BaseDir(), prep.YAML)
+	return core.TestConfig(ctx, core.GetKernelPath(d.cfg.BaseDir()), d.cfg.BaseDir(), prep.YAML, core.DefaultValidationTimeout)
 }
 
 func (d *KernelDeployer) commitRuntimeYAML(prep *core.ComposeResult) error {
