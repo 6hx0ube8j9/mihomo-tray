@@ -80,7 +80,7 @@ func (a *Application) handleOpenBaseDir(ctx context.Context, _ domain.UICommand)
 
 func (a *Application) handleOpenAppConfig(ctx context.Context, _ domain.UICommand) {
 	a.asyncRunError(ctx, "打开程序配置", func() error {
-		jsonPath := filepath.Join(a.Cfg.BaseDir(), domain.TrayConfigName)
+		jsonPath := filepath.Join(a.Cfg.BaseDir(), domain.AppConfigName)
 		return sys.ExecuteSystemCommand(jsonPath)
 	})
 }
