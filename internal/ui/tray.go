@@ -192,7 +192,7 @@ func (t *Tray) buildMenuSkeleton() {
 	})
 
 	moreMenu, _ := t.addSubMenu("更多设置")
-	t.addActionTo(moreMenu, fmt.Sprintf("打开应用配置: %s", domain.TrayConfigName), func() {
+	t.addActionTo(moreMenu, fmt.Sprintf("打开应用配置: %s", domain.AppConfigName), func() {
 		t.engine.SendTrayCommand(domain.ActionOpenAppConfig, "")
 	})
 	t.addSeparatorTo(moreMenu)
