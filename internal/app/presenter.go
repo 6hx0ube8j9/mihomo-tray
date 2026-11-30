@@ -37,19 +37,19 @@ func (p *Presenter) calculateUIStateLocked() domain.UIState {
 		IsBusy:             isBusy,
 		IsUpdatingProfiles: p.st.IsProfileBatchUpdating(),
 		IsTun:              cfg.Config.Tun.Enable,
-		IsProxy:            cfg.IsSystemProxyEnabled(),
+		IsProxy:            cfg.General.SystemProxy,
 		Mode:               cfg.Config.Mode,
-		AutoStart:          cfg.IsAutostartEnabled(),
+		AutoStart:          cfg.General.Autostart,
 		RunAsAdmin:         cfg.General.RunAsAdmin,
-		WebOpenMode:        cfg.EffectiveWebOpenMode(),
-		RemoteWebUI:        cfg.IsRemoteWebUIEnabled(),
-		AllowLan:           cfg.EffectiveAllowLan(),
+		WebOpenMode:        cfg.General.WebOpenMode,
+		RemoteWebUI:        cfg.General.RemoteWebUI,
+		AllowLan:           cfg.Config.AllowLan,
 		IsAdmin:            p.platform.IsAdmin(),
 		SystemTheme:        p.st.GetSystemTheme(),
 
-		MixedPort: cfg.EffectiveMixedPort(),
-		SocksPort: cfg.EffectiveSocksPort(),
-		HttpPort:  cfg.EffectivePort(),
+		MixedPort: cfg.Config.MixedPort,
+		SocksPort: cfg.Config.SocksPort,
+		HttpPort:  cfg.Config.Port,
 	}
 
 	displayActive := cfg.Profiles.Active
