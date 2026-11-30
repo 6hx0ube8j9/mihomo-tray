@@ -124,9 +124,9 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	if wantTun || resp.Tun.Enable || p.st.IsTunAlive() {
 		realAlive = p.platform.IsTunActive(targetDev)
 	}
-	if p.st.IsTunAlive() != realAlive {
+    if p.st.IsTunAlive() != realAlive {
 		p.st.SetTunAlive(realAlive)
-		if !realAlive {
+		if !realAlive && wantTun {
 			p.st.SetTunLostTime(time.Now())
 		} else {
 			p.st.ClearTunLost()
@@ -238,10 +238,11 @@ func (p *KernelProbe) reconcileTunStatus(
 			return false, "", &bFalse, true
 		}
 
-		if kernelEnable && !realAlive {
+        if kernelEnable && !realAlive {
 			if !p.st.IsTunDropDebouncing() && !p.tunDropWarned {
 				p.tunDropWarned = true
 				slog.Warn("TUN 虚拟网卡掉线已超过 6 秒", "device", targetDev)
+				return false, "", nil, true
 			}
 		}
 
