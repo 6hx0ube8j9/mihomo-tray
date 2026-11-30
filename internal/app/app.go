@@ -301,26 +301,19 @@ func (a *Application) eventLoop(ctx context.Context) {
 		}
 	}
 
-	adjustPollInterval := func() bool {
-		isUserActive := time.Since(lastUserAction) < pollIdleThreshold
-		isWebActive := a.WebUI.IsActive()
-
+	adjustPollInterval := func() {
 		targetInterval := pollIdleInterval
-		if isUserActive || isWebActive {
+		if time.Since(lastUserAction) < pollIdleThreshold ||
+			a.State.IsTunStarting() ||
+			a.State.IsTunDropDebouncing() ||
+			a.WebUI.IsActive() {
 			targetInterval = pollActiveInterval
 		}
 
 		if targetInterval != currentInterval {
-			wasIdle := (currentInterval == pollIdleInterval)
 			currentInterval = targetInterval
 			ticker.Reset(currentInterval)
-
-			if wasIdle && targetInterval == pollActiveInterval {
-				tryPollAPI()
-				return true
-			}
 		}
-		return false
 	}
 
 	for {
@@ -373,7 +366,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 			a.Presenter.PushUIState()
 
 		case <-a.tunEventCh:
-			if !a.State.IsExiting() && !a.State.IsActionBusy() {
+			if !a.State.IsExiting() && !a.State.IsActionBusy() && a.State.GetPhase() == domain.PhaseRunning {
 				a.ForceSyncAPI()
 			}
 
@@ -382,15 +375,12 @@ func (a *Application) eventLoop(ctx context.Context) {
 			a.Presenter.PushUIState()
 
 		case <-ticker.C:
-			if !adjustPollInterval() {
-				tryPollAPI()
-			}
+			tryPollAPI()
+			adjustPollInterval()
 
 		case <-a.apiPollCh:
-			lastUserAction = time.Now()
-			if !adjustPollInterval() {
-				tryPollAPI()
-			}
+			tryPollAPI()
+			adjustPollInterval()
 
 		case <-subTicker.C:
 			a.ProfileUpdater.Trigger(ctx)
