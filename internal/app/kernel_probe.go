@@ -56,19 +56,19 @@ func (d *KernelDiff) Apply(c *domain.TrayConfig) {
 		c.Config.LogLevel = *d.LogLevel
 	}
 	if d.UnifiedDelay != nil {
-		c.Config.UnifiedDelay = d.UnifiedDelay
+		c.Config.UnifiedDelay = *d.UnifiedDelay
 	}
 	if d.AllowLan != nil {
-		c.Config.AllowLan = d.AllowLan
+		c.Config.AllowLan = *d.AllowLan
 	}
 	if d.MixedPort != nil {
-		c.Config.MixedPort = d.MixedPort
+		c.Config.MixedPort = *d.MixedPort
 	}
 	if d.Port != nil {
-		c.Config.Port = d.Port
+		c.Config.Port = *d.Port
 	}
 	if d.SocksPort != nil {
-		c.Config.SocksPort = d.SocksPort
+		c.Config.SocksPort = *d.SocksPort
 	}
 	if d.TunEnable != nil {
 		c.Config.Tun.Enable = *d.TunEnable
@@ -81,13 +81,6 @@ type ProbeResult struct {
 	TunRollback    bool
 	RollbackReason string
 	Diff           KernelDiff
-}
-
-func checkPortDiff(cfgPort *int, kernelPort int) bool {
-	if cfgPort == nil {
-		return true
-	}
-	return *cfgPort != kernelPort
 }
 
 func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
@@ -124,7 +117,7 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	if wantTun || resp.Tun.Enable || p.st.IsTunAlive() {
 		realAlive = p.platform.IsTunActive(targetDev)
 	}
-    if p.st.IsTunAlive() != realAlive {
+	if p.st.IsTunAlive() != realAlive {
 		p.st.SetTunAlive(realAlive)
 		if !realAlive && wantTun {
 			p.st.SetTunLostTime(time.Now())
@@ -160,34 +153,34 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 		res.Changed = true
 	}
 
-	if cfg.Config.UnifiedDelay == nil || *cfg.Config.UnifiedDelay != resp.UnifiedDelay {
+	if cfg.Config.UnifiedDelay != resp.UnifiedDelay {
 		u := resp.UnifiedDelay
 		res.Diff.UnifiedDelay = &u
 		res.Changed = true
 	}
 
-	if resp.AllowLan != cfg.EffectiveAllowLan() {
+	if resp.AllowLan != cfg.Config.AllowLan {
 		slog.Info("内核局域网共享更新", "to", resp.AllowLan)
 		a := resp.AllowLan
 		res.Diff.AllowLan = &a
 		res.Changed = true
 	}
 
-	if checkPortDiff(cfg.Config.MixedPort, resp.MixedPort) {
+	if cfg.Config.MixedPort != resp.MixedPort {
 		mp := resp.MixedPort
 		res.Diff.MixedPort = &mp
 		res.Changed = true
 		res.PortChanged = true
 	}
 
-	if checkPortDiff(cfg.Config.Port, resp.Port) {
+	if cfg.Config.Port != resp.Port {
 		pt := resp.Port
 		res.Diff.Port = &pt
 		res.Changed = true
 		res.PortChanged = true
 	}
 
-	if checkPortDiff(cfg.Config.SocksPort, resp.SocksPort) {
+	if cfg.Config.SocksPort != resp.SocksPort {
 		sp := resp.SocksPort
 		res.Diff.SocksPort = &sp
 		res.Changed = true
@@ -238,7 +231,7 @@ func (p *KernelProbe) reconcileTunStatus(
 			return false, "", &bFalse, true
 		}
 
-        if kernelEnable && !realAlive {
+		if kernelEnable && !realAlive {
 			if !p.st.IsTunDropDebouncing() && !p.tunDropWarned {
 				p.tunDropWarned = true
 				slog.Warn("TUN 虚拟网卡掉线已超过 6 秒", "device", targetDev)
