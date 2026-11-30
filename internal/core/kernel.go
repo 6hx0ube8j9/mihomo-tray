@@ -507,7 +507,7 @@ func parseKernelLogLine(raw string) (isError bool, isFatal bool, msg string) {
 		}
 	}
 
-	if strings.HasPrefix(lower, "fata[") || strings.HasPrefix(lower, "[fatal]") {
+    if strings.HasPrefix(lower, "fata[") || strings.Contains(lower, "[fatal]") {
 		if _, after, ok := strings.Cut(line, "]"); ok {
 			if trimmed := strings.TrimSpace(after); trimmed != "" {
 				return true, true, trimmed
@@ -516,7 +516,7 @@ func parseKernelLogLine(raw string) (isError bool, isFatal bool, msg string) {
 		return true, true, line
 	}
 
-	if strings.HasPrefix(lower, "erro[") || strings.HasPrefix(lower, "err[") || strings.HasPrefix(lower, "[error]") {
+	if strings.HasPrefix(lower, "erro[") || strings.HasPrefix(lower, "err[") || strings.Contains(lower, "[error]") {
 		if _, after, ok := strings.Cut(line, "]"); ok {
 			if trimmed := strings.TrimSpace(after); trimmed != "" {
 				return true, false, trimmed
