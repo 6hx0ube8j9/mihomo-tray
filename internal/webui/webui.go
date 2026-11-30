@@ -221,12 +221,12 @@ func (m *Manager) launchBrowserMode(baseDir string, customEnabled bool, customPa
 		return m.openSystemBrowser(finalURL)
 	}
 
-	info, ok := browser.Probe(customPath, baseDir)
-	if !ok {
+	resolvedPath := browser.ResolvePath(customPath, baseDir)
+	if !browser.IsExecutable(resolvedPath, baseDir) {
 		return fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 	}
 
-	return m.openCustomBrowserTab(info.Path, finalURL)
+	return m.openCustomBrowserTab(resolvedPath, finalURL)
 }
 
 func (m *Manager) launchWebViewMode(cfg Config, finalURL string, launchGen uint64) error {
