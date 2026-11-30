@@ -181,7 +181,7 @@ func (m *Manager) writeDiskIOLocked(snapshotBytes []byte) {
 
 	cfgPath := filepath.Join(m.baseDir, domain.AppConfigName)
 	if err := fs.WriteAtomic(cfgPath, snapshotBytes); err != nil {
-		slog.Error("应用配置落盘失败", "err", err)
+		slog.Error("应用配置保存失败", "err", err)
 		return
 	}
 	m.lastFlushed = snapshotBytes
