@@ -114,7 +114,7 @@ func fileExists(path string) bool {
 
 func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, isAdmin, canWrite bool) (taskInSync, needElevate bool) {
 	oldPath, osTaskExists := sys.QueryAutoStartTask(domain.AppTaskName)
-	cfgAutostart := cfgMgr.GetConfig().IsAutostartEnabled()
+	cfgAutostart := cfgMgr.GetConfig().General.Autostart
 
 	if !osTaskExists {
 		if cfgAutostart {
@@ -141,8 +141,7 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 				if canWrite {
 					slog.Info("同步已有自启动任务状态为开启")
 					cfgMgr.Update(func(c *domain.TrayConfig) {
-						b := true
-						c.General.Autostart = &b
+						c.General.Autostart = true
 					})
 				}
 				return true, false
@@ -190,8 +189,7 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 		if canWrite {
 			slog.Warn("自启动任务已被其他路径占用，关闭当前自启", "old", oldPath)
 			cfgMgr.Update(func(c *domain.TrayConfig) {
-				b := false
-				c.General.Autostart = &b
+				c.General.Autostart = false
 			})
 		}
 	}
@@ -217,7 +215,7 @@ func handleElevation(
 	}
 
 	cfg := cfgMgr.GetConfig()
-	cfgAutostart := cfg.IsAutostartEnabled()
+	cfgAutostart := cfg.General.Autostart
 	runAsAdmin := cfg.General.RunAsAdmin
 
 	if taskInSync && (cfgAutostart || runAsAdmin || isDirRestricted) {
@@ -266,8 +264,7 @@ func handleElevation(
 
 		slog.Warn("用户取消授权，继续普通权限运行并关闭自启")
 		cfgMgr.Update(func(c *domain.TrayConfig) {
-			b := false
-			c.General.Autostart = &b
+			c.General.Autostart = false
 		})
 		return
 	}
