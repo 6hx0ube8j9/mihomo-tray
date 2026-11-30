@@ -8,6 +8,7 @@ import (
 	"mihomo-tray/internal/config"
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 func (a *Application) applyAndSyncRuntime(ctx context.Context, targetRelPath, actionDesc string) error {
@@ -277,7 +278,7 @@ func (a *Application) openProfile(targetRelPath string) error {
 	if err := a.Cfg.ValidatePhysicalFile(targetRelPath); err != nil {
 		return err
 	}
-	return a.Platform.OpenFile(a.Cfg.GetProfileAbsPath(targetRelPath))
+	return sys.ExecuteSystemCommand(a.Cfg.GetProfileAbsPath(targetRelPath))
 }
 
 func (a *Application) handleOpenConfigFile(ctx context.Context, cmd domain.UICommand) {
