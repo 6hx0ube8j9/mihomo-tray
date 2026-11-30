@@ -10,26 +10,49 @@ import (
 	"sync"
 )
 
-type Family uint8
-
 const (
-	FamilyUnknown Family = iota
-	FamilyChromium
-	FamilyGecko
-)
-
-type Info struct {
-	Path   string
-	Family Family
-}
-
-const (
-	maxProbeCacheEntries = 64
-	maxVersionSubDirs    = 8
-	maxStubPESize        = 16 * 1024 * 1024
+	maxChromiumCacheEntries = 64
+	maxVersionSubDirs       = 8
+	maxStubPESize           = 16 * 1024 * 1024
 )
 
 var (
+	knownNonChromiumExes = map[string]struct{}{
+		"firefox.exe":   {},
+		"librewolf.exe": {},
+		"waterfox.exe":  {},
+		"zen.exe":       {},
+		"floorp.exe":    {},
+		"tor.exe":       {},
+		"palemoon.exe":  {},
+		"basilisk.exe":  {},
+		"iexplore.exe":  {},
+	}
+
+	knownChromiumExes = map[string]struct{}{
+		"chrome.exe":          {},
+		"msedge.exe":          {},
+		"brave.exe":           {},
+		"vivaldi.exe":         {},
+		"chromium.exe":        {},
+		"opera.exe":           {},
+		"thorium.exe":         {},
+		"supermium.exe":       {},
+		"centbrowser.exe":     {},
+		"catsxp.exe":          {},
+		"helium.exe":          {},
+		"whale.exe":           {},
+		"yandex.exe":          {},
+		"arc.exe":             {},
+		"samsunginternet.exe": {},
+		"360chrome.exe":       {},
+		"360se.exe":           {},
+		"qqbrowser.exe":       {},
+		"sogouexplorer.exe":   {},
+		"twinkstar.exe":       {},
+		"maxthon.exe":         {},
+	}
+
 	helperExactNames = map[string]struct{}{
 		"setup":                 {},
 		"chrmstp":               {},
@@ -60,7 +83,7 @@ var (
 	}
 )
 
-type probeCacheKey struct {
+type chromiumCacheKey struct {
 	path    string
 	size    int64
 	modTime int64
@@ -72,8 +95,8 @@ type chromiumCandidate struct {
 }
 
 var (
-	probeCacheMu sync.RWMutex
-	probeCache   = make(map[probeCacheKey]Family, 16)
+	chromiumCacheMu sync.RWMutex
+	chromiumCache   = make(map[chromiumCacheKey]bool, 16)
 
 	candidatesOnce     sync.Once
 	standardCandidates []chromiumCandidate
@@ -83,40 +106,45 @@ var (
 	defaultChromiumTag  string
 )
 
-func Probe(exePath, baseDir string) (Info, bool) {
+func IsExecutable(exePath, baseDir string) bool {
+	_, ok := statExecutable(ResolvePath(exePath, baseDir))
+	return ok
+}
+
+func IsChromium(exePath, baseDir string) bool {
 	resolved := ResolvePath(exePath, baseDir)
 	fi, ok := statExecutable(resolved)
 	if !ok {
-		return Info{}, false
+		return false
 	}
 
-	if isHelperExecutable(filepath.Base(resolved)) {
-		return Info{Path: resolved, Family: FamilyUnknown}, true
+	if isChromium, decided := classifyExecutableName(filepath.Base(resolved)); decided {
+		return isChromium
 	}
 
-	key := probeCacheKey{
+	cacheKey := chromiumCacheKey{
 		path:    strings.ToLower(resolved),
 		size:    fi.Size(),
 		modTime: fi.ModTime().UnixNano(),
 	}
 
-	probeCacheMu.RLock()
-	cached, hit := probeCache[key]
-	probeCacheMu.RUnlock()
+	chromiumCacheMu.RLock()
+	cachedRes, hit := chromiumCache[cacheKey]
+	chromiumCacheMu.RUnlock()
 	if hit {
-		return Info{Path: resolved, Family: cached}, true
+		return cachedRes
 	}
 
-	family := inspectExecutable(resolved, fi.Size())
+	res := inspectChromiumExecutable(resolved, fi.Size())
 
-	probeCacheMu.Lock()
-	if len(probeCache) >= maxProbeCacheEntries {
-		clear(probeCache)
+	chromiumCacheMu.Lock()
+	if len(chromiumCache) >= maxChromiumCacheEntries {
+		clear(chromiumCache)
 	}
-	probeCache[key] = family
-	probeCacheMu.Unlock()
+	chromiumCache[cacheKey] = res
+	chromiumCacheMu.Unlock()
 
-	return Info{Path: resolved, Family: family}, true
+	return res
 }
 
 func DetectChromium() (path, dataDir string) {
@@ -164,68 +192,97 @@ func ResolveDataDir(exePath, baseDir string) string {
 	return prefix + "_" + string(hexBuf[:])
 }
 
-func inspectExecutable(resolvedPath string, size int64) Family {
+func classifyExecutableName(baseName string) (isChromium, decided bool) {
+	lower := strings.ToLower(baseName)
+	if _, blocked := knownNonChromiumExes[lower]; blocked {
+		return false, true
+	}
+	if isHelperExecutable(lower) {
+		return false, true
+	}
+	if _, known := knownChromiumExes[lower]; known {
+		return true, true
+	}
+	return false, false
+}
+
+func isHelperExecutable(lowerBaseName string) bool {
+	stem := strings.TrimSuffix(lowerBaseName, ".exe")
+	if _, ok := helperExactNames[stem]; ok {
+		return true
+	}
+	if strings.HasSuffix(stem, "_proxy") || strings.HasSuffix(stem, "_stub") {
+		return true
+	}
+	for _, token := range helperNameTokens {
+		if strings.Contains(stem, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func inspectChromiumExecutable(resolvedPath string, size int64) bool {
 	realPath := resolvedPath
 	if target, err := filepath.EvalSymlinks(resolvedPath); err == nil && target != "" {
 		realPath = target
 	}
 
-	if realPath != resolvedPath && isHelperExecutable(filepath.Base(realPath)) {
-		return FamilyUnknown
-	}
-
-	dir := filepath.Dir(realPath)
-	if isElectronDir(dir) {
-		return FamilyUnknown
-	}
-
-	if size > 0 && size <= maxStubPESize {
-		if family := probePEImports(realPath); family != FamilyUnknown {
-			return family
+	if realPath != resolvedPath {
+		if isChromium, decided := classifyExecutableName(filepath.Base(realPath)); decided {
+			return isChromium
 		}
 	}
 
-	return probeDirArtifacts(dir)
+	dir := filepath.Dir(realPath)
+	if isElectronDir(dir) || hasGeckoDirMarker(dir) {
+		return false
+	}
+
+	if size > 0 && size <= maxStubPESize {
+		if isChromium, decided := classifyPEImports(realPath); decided {
+			return isChromium
+		}
+	}
+
+	return hasChromiumDirArtifacts(dir)
 }
 
-func probePEImports(exePath string) Family {
+func classifyPEImports(exePath string) (isChromium, decided bool) {
 	f, err := pe.Open(exePath)
 	if err != nil {
-		return FamilyUnknown
+		return false, false
 	}
 	defer f.Close()
 
 	libs, err := f.ImportedLibraries()
 	if err != nil {
-		return FamilyUnknown
+		return false, false
 	}
 
 	for _, lib := range libs {
 		lower := strings.ToLower(lib)
 		if strings.HasSuffix(lower, "_elf.dll") {
-			return FamilyChromium
+			return true, true
 		}
 		if lower == "mozglue.dll" {
-			return FamilyGecko
+			return false, true
 		}
 	}
-	return FamilyUnknown
+	return false, false
 }
 
-func probeDirArtifacts(dir string) Family {
+func hasChromiumDirArtifacts(dir string) bool {
 	if dir == "" {
-		return FamilyUnknown
-	}
-	if hasGeckoDirMarker(dir) {
-		return FamilyGecko
+		return false
 	}
 	if hasChromiumDirMarker(dir) {
-		return FamilyChromium
+		return true
 	}
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return FamilyUnknown
+		return false
 	}
 
 	checked := 0
@@ -242,22 +299,6 @@ func probeDirArtifacts(dir string) Family {
 			break
 		}
 		if hasChromiumDirMarker(filepath.Join(dir, name)) {
-			return FamilyChromium
-		}
-	}
-	return FamilyUnknown
-}
-
-func isHelperExecutable(baseName string) bool {
-	stem := strings.TrimSuffix(strings.ToLower(baseName), ".exe")
-	if _, ok := helperExactNames[stem]; ok {
-		return true
-	}
-	if strings.HasSuffix(stem, "_proxy") || strings.HasSuffix(stem, "_stub") {
-		return true
-	}
-	for _, token := range helperNameTokens {
-		if strings.Contains(stem, token) {
 			return true
 		}
 	}
