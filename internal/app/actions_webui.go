@@ -34,17 +34,11 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 		next.CustomBrowserPath = browser.ToPortablePath(next.CustomBrowserPath, a.Cfg.BaseDir())
 
 		applyAppPrefs := func(c *domain.TrayConfig) {
-			online := next.RemoteWebUI
-			remoteURL := next.RemoteWebUIURL
-			openMode := next.WebOpenMode
-			customEnabled := next.CustomBrowserEnabled
-			customPath := next.CustomBrowserPath
-
-			c.General.RemoteWebUI = &online
-			c.General.RemoteWebUIURL = &remoteURL
-			c.General.WebOpenMode = &openMode
-			c.General.CustomBrowserEnabled = &customEnabled
-			c.General.CustomBrowserPath = &customPath
+			c.General.RemoteWebUI = next.RemoteWebUI
+			c.General.RemoteWebUIURL = next.RemoteWebUIURL
+			c.General.WebOpenMode = next.WebOpenMode
+			c.General.CustomBrowserEnabled = next.CustomBrowserEnabled
+			c.General.CustomBrowserPath = next.CustomBrowserPath
 		}
 
 		cur := a.Cfg.GetConfig().ControllerSettings()
@@ -73,8 +67,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 			a.Cfg.Update(func(c *domain.TrayConfig) {
 				if needRestart {
 					c.Config.ExternalController = next.Addr
-					sec := next.Secret
-					c.Config.Secret = &sec
+					c.Config.Secret = next.Secret
 				}
 				applyAppPrefs(c)
 			})
@@ -83,8 +76,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 				if err := a.KernelDeployer.RestartKernel(ctx); err != nil {
 					a.Cfg.Update(func(c *domain.TrayConfig) {
 						c.Config.ExternalController = prev.Addr
-						sec := prev.Secret
-						c.Config.Secret = &sec
+						c.Config.Secret = prev.Secret
 					})
 					return err
 				}
@@ -99,10 +91,10 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 func (a *Application) handleSetWebOpenMode(_ context.Context, cmd domain.UICommand) {
 	targetMode := domain.NormalizeWebOpenMode(cmd.Payload)
 	changed := a.Cfg.TryUpdate(func(c *domain.TrayConfig) bool {
-		if c.EffectiveWebOpenMode() == targetMode {
+		if c.General.WebOpenMode == targetMode {
 			return false
 		}
-		c.General.WebOpenMode = &targetMode
+		c.General.WebOpenMode = targetMode
 		return true
 	})
 	if !changed {
@@ -116,10 +108,10 @@ func (a *Application) handleSetWebOpenMode(_ context.Context, cmd domain.UIComma
 func (a *Application) handleToggleRemoteWebUI(_ context.Context, cmd domain.UICommand) {
 	b := (cmd.Payload == "true")
 	changed := a.Cfg.TryUpdate(func(c *domain.TrayConfig) bool {
-		if c.IsRemoteWebUIEnabled() == b {
+		if c.General.RemoteWebUI == b {
 			return false
 		}
-		c.General.RemoteWebUI = &b
+		c.General.RemoteWebUI = b
 		return true
 	})
 	if !changed {
@@ -131,7 +123,7 @@ func (a *Application) handleToggleRemoteWebUI(_ context.Context, cmd domain.UICo
 }
 
 func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICommand) {
-	secret := a.Cfg.GetConfig().EffectiveSecret()
+	secret := a.Cfg.GetConfig().Config.Secret
 	if secret == "" {
 		a.showNotice("复制密码", "当前未设置密码")
 		return
