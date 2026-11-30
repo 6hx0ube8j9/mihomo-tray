@@ -171,7 +171,7 @@ func (a *Application) FallbackToEmpty(ctx context.Context, reason string) {
 	a.Cfg.Update(func(c *domain.TrayConfig) {
 		c.Profiles.Active = ""
 		bProxy := false
-		c.General.SystemProxy = &bProxy
+		c.General.SystemProxy = false
 		c.Config.Tun.Enable = false
 	})
 	a.State.ClearTunStarting()
@@ -291,7 +291,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 			})
 		}
 
-		if res.PortChanged && a.Cfg.GetConfig().IsSystemProxyEnabled() {
+		if res.PortChanged && a.Cfg.GetConfig().General.SystemProxy {
 			a.ProxyGuard.Sync()
 		}
 
