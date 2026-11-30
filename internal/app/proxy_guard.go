@@ -13,26 +13,25 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-const (
-	proxyQuickReconcileMaxAttempts = 3
-	proxyQuickReconcileInterval    = 500 * time.Millisecond
-)
+const proxyDisableDebounce = 500 * time.Millisecond
 
 type ProxyGuard struct {
-	cfg     *config.Manager
-	st      *state.RuntimeState
-	onAlert func(title, msg string)
+	cfg           *config.Manager
+	st            *state.RuntimeState
+	onAlert       func(title, msg string)
+	onStateChange func()
 
 	mu              sync.Mutex
 	lastAppliedPort string
-	repairing       atomic.Bool
+	checkingDisable atomic.Bool
 }
 
-func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onAlert func(title, msg string)) *ProxyGuard {
+func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onAlert func(title, msg string), onStateChange func()) *ProxyGuard {
 	return &ProxyGuard{
-		cfg:     cfg,
-		st:      st,
-		onAlert: onAlert,
+		cfg:           cfg,
+		st:            st,
+		onAlert:       onAlert,
+		onStateChange: onStateChange,
 	}
 }
 
@@ -186,10 +185,10 @@ func (g *ProxyGuard) HandleStatusChange(ctx context.Context, status sys.ProxySta
 		return
 	}
 
-	if !g.repairing.CompareAndSwap(false, true) {
+	if !g.checkingDisable.CompareAndSwap(false, true) {
 		return
 	}
-	go g.reconcileDisconnection(ctx, expectedServer)
+	go g.reconcileExternalDisable(ctx, expectedServer)
 }
 
 func (g *ProxyGuard) isStateExpected(expectedServer string) bool {
@@ -197,40 +196,29 @@ func (g *ProxyGuard) isStateExpected(expectedServer string) bool {
 	return err == nil && cur.Enabled && cur.Matches(expectedServer)
 }
 
-func (g *ProxyGuard) reconcileDisconnection(ctx context.Context, expectedServer string) {
-	defer g.repairing.Store(false)
+func (g *ProxyGuard) reconcileExternalDisable(ctx context.Context, expectedServer string) {
+	defer g.checkingDisable.Store(false)
 
-	timer := time.NewTimer(proxyQuickReconcileInterval)
+	timer := time.NewTimer(proxyDisableDebounce)
 	defer timer.Stop()
 
-	for attempt := 1; attempt <= proxyQuickReconcileMaxAttempts; attempt++ {
-		if attempt > 1 {
-			timer.Reset(proxyQuickReconcileInterval)
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-
-		if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
-			return
-		}
-
-		if g.isStateExpected(expectedServer) {
-			return
-		}
-
-		if g.syncInternal() && g.isStateExpected(expectedServer) {
-			slog.Info("系统代理已自愈", "attempt", attempt)
-			return
-		}
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
 	}
 
-	slog.Warn("系统代理被外部多次关闭，已停止接管")
+	if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
+		return
+	}
+
+	if g.isStateExpected(expectedServer) {
+		return
+	}
+
+	slog.Info("系统代理已被外部关闭，同步状态")
 	g.disableInternal()
-	if g.onAlert != nil {
-		g.onAlert("系统代理已变更", "设置多次被外部关闭，已停止接管")
+	if g.onStateChange != nil {
+		g.onStateChange()
 	}
 }
