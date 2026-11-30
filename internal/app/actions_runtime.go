@@ -13,23 +13,28 @@ import (
 // 系统与生命周期指令分发 (Domain: Sys & Lifecycle Actions)
 // ============================================================================
 
-func (a *Application) syncDiskConfigAndPrivilege() (needReopenWebUI bool) {
+func (a *Application) syncDiskConfigAndPrivilege() (needReopenWebUI bool, err error) {
 	prevCfg := a.Cfg.GetConfig()
 	prevCtrl := prevCfg.ControllerSettings()
 	prevUI := prevCfg.Config.ExternalUIName
 
-	_ = a.Cfg.ReloadFromDisk()
+	if err := a.Cfg.ReloadFromDisk(); err != nil {
+		return false, err
+	}
 
 	nextCfg := a.Cfg.GetConfig()
 	logger.SyncLogLevel(nextCfg.General.TrayLogLevel)
 	a.KernelTuner.ReconcilePrivilege()
 
-	return prevCtrl != nextCfg.ControllerSettings() || prevUI != nextCfg.Config.ExternalUIName
+	return prevCtrl != nextCfg.ControllerSettings() || prevUI != nextCfg.Config.ExternalUIName, nil
 }
 
 func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand) {
 	a.runExclusiveProfileAction(ctx, state.ActionReload, "重载配置", a.Cfg.GetActivePath(), func() error {
-		needReopen := a.syncDiskConfigAndPrivilege()
+		needReopen, err := a.syncDiskConfigAndPrivilege()
+		if err != nil {
+			return err
+		}
 
 		if err := a.KernelDeployer.ReloadConfig(ctx); err != nil {
 			return err
@@ -48,7 +53,10 @@ func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand
 
 func (a *Application) handleRestartKernel(ctx context.Context, _ domain.UICommand) {
 	a.runExclusiveAction(ctx, state.ActionRestart, "重启内核", func() error {
-		needReopen := a.syncDiskConfigAndPrivilege()
+		needReopen, err := a.syncDiskConfigAndPrivilege()
+		if err != nil {
+			return err
+		}
 
 		if err := a.KernelDeployer.RestartKernel(ctx); err != nil {
 			return err
@@ -84,8 +92,7 @@ func (a *Application) handleToggleAutoStart(ctx context.Context, cmd domain.UICo
 				return err
 			}
 			a.Cfg.Update(func(c *domain.TrayConfig) {
-				b := enable
-				c.General.Autostart = &b
+				c.General.Autostart = enable
 			})
 			return nil
 		})
@@ -93,20 +100,18 @@ func (a *Application) handleToggleAutoStart(ctx context.Context, cmd domain.UICo
 	}
 
 	a.runExclusiveAction(ctx, state.ActionRestart, "开机自启", func() error {
-		original := a.Cfg.GetConfig().IsAutostartEnabled()
+		original := a.Cfg.GetConfig().General.Autostart
 		if original == enable {
 			return nil
 		}
 
 		return a.elevateAndRestart(func() {
 			a.Cfg.Update(func(c *domain.TrayConfig) {
-				b := enable
-				c.General.Autostart = &b
+				c.General.Autostart = enable
 			})
 		}, func() {
 			a.Cfg.Update(func(c *domain.TrayConfig) {
-				b := original
-				c.General.Autostart = &b
+				c.General.Autostart = original
 			})
 		})
 	})
