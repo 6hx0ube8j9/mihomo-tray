@@ -15,6 +15,8 @@ import (
 	"mihomo-tray/internal/fs"
 )
 
+var ErrTrayConfigInvalid = errors.New("应用配置文件格式错误，请检查 JSON 语法")
+
 type Manager struct {
 	baseDir string
 	exePath string
@@ -33,12 +35,18 @@ func NewManager(baseDir, exePath string) *Manager {
 	}
 }
 
+func newDefaultConfigForDecode() domain.TrayConfig {
+	cfg := domain.DefaultTrayConfig()
+	cfg.Config.Secret = unsetSecretSentinel
+	return cfg
+}
+
 func (m *Manager) LoadAndInitMemory() {
 	m.ioMu.Lock()
 	defer m.ioMu.Unlock()
 
 	cfgPath := filepath.Join(m.baseDir, domain.TrayConfigName)
-	var loaded domain.TrayConfig
+	loaded := newDefaultConfigForDecode()
 	isTainted := false
 
 	raw, err := os.ReadFile(cfgPath)
@@ -49,7 +57,7 @@ func (m *Manager) LoadAndInitMemory() {
 			corruptPath := cfgPath + fmt.Sprintf(".%d.err", time.Now().Unix())
 			_ = os.Rename(cfgPath, corruptPath)
 
-			loaded = domain.TrayConfig{}
+			loaded = newDefaultConfigForDecode()
 			isTainted = true
 		}
 	} else {
@@ -60,16 +68,23 @@ func (m *Manager) LoadAndInitMemory() {
 		isTainted = true
 	}
 
+	snapshotBytes, marshalErr := json.MarshalIndent(loaded, "", "  ")
+
 	m.mu.Lock()
 	m.data = loaded
 	m.mu.Unlock()
 
-	if isTainted {
-		m.lastFlushed = nil
-		m.flushIOLocked()
+	if marshalErr != nil {
+		slog.Error("应用配置序列化失败", "err", marshalErr)
 		return
 	}
-	m.lastFlushed = raw
+
+	if isTainted || !bytes.Equal(raw, snapshotBytes) {
+		m.lastFlushed = nil
+		m.writeDiskIOLocked(snapshotBytes)
+		return
+	}
+	m.lastFlushed = snapshotBytes
 }
 
 func (m *Manager) ReloadFromDisk() error {
@@ -88,25 +103,27 @@ func (m *Manager) ReloadFromDisk() error {
 		return err
 	}
 
-	var newCfg domain.TrayConfig
+	newCfg := newDefaultConfigForDecode()
 	if err := json.Unmarshal(content, &newCfg); err != nil {
-		slog.Warn("应用配置损坏，已从内存恢复", "err", err)
-		m.lastFlushed = nil
-		m.flushIOLocked()
-		return nil
+		return fmt.Errorf("%w: %v", ErrTrayConfigInvalid, err)
 	}
 
 	isTainted := applyDefaults(&newCfg)
+
+	snapshotBytes, err := json.MarshalIndent(newCfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("应用配置序列化失败: %w", err)
+	}
 
 	m.mu.Lock()
 	m.data = newCfg
 	m.mu.Unlock()
 
-	if isTainted {
+	if isTainted || !bytes.Equal(content, snapshotBytes) {
 		m.lastFlushed = nil
-		m.flushIOLocked()
+		m.writeDiskIOLocked(snapshotBytes)
 	} else {
-		m.lastFlushed = content
+		m.lastFlushed = snapshotBytes
 	}
 
 	return nil
