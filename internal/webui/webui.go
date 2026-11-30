@@ -304,12 +304,12 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 
 func resolveAppBrowser(baseDir string, customEnabled bool, customPath string) (browserPath, dirName string, err error) {
 	if customEnabled {
-		info, ok := browser.Probe(customPath, baseDir)
-		if !ok {
+		resolvedPath := browser.ResolvePath(customPath, baseDir)
+		if !browser.IsExecutable(resolvedPath, baseDir) {
 			return "", "", fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 		}
-		if info.Family == browser.FamilyChromium {
-			return info.Path, browser.ResolveDataDir(customPath, baseDir), nil
+		if browser.IsChromium(resolvedPath, baseDir) {
+			return resolvedPath, browser.ResolveDataDir(customPath, baseDir), nil
 		}
 		slog.Warn("自定义浏览器不支持 App 模式，改用自动检测", "path", customPath)
 	}
