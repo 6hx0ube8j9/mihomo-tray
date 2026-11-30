@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -66,10 +65,6 @@ func parseSingleYAMLMapping(sourceYAML []byte) (*yaml.Node, *yaml.Node, error) {
 		return nil, nil, &ConfigError{Msg: "配置文件缺少核心字段"}
 	}
 
-	if len(rootMap.Content) > 0 && rootMap.Content[0].Column != 1 {
-		return nil, nil, &ConfigError{Msg: fmt.Sprintf("第 %d 列缩进格式错误", rootMap.Content[0].Column)}
-	}
-
 	return &root, rootMap, nil
 }
 
@@ -122,37 +117,31 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 	if cfg.Config.LogLevel != "" {
 		putTop("log-level", cfg.Config.LogLevel)
 	}
-	if cfg.Config.AllowLan != nil {
-		putTop("allow-lan", *cfg.Config.AllowLan)
-	}
-	if cfg.Config.UnifiedDelay != nil {
-		putTop("unified-delay", *cfg.Config.UnifiedDelay)
-	}
+	putTop("allow-lan", cfg.Config.AllowLan)
+	putTop("unified-delay", cfg.Config.UnifiedDelay)
 
-	if cfg.Config.GeoAutoUpdate != nil {
-		putTop("geo-auto-update", *cfg.Config.GeoAutoUpdate)
-	}
-	if cfg.Config.GeoUpdateInterval != nil && *cfg.Config.GeoUpdateInterval > 0 {
-		putTop("geo-update-interval", *cfg.Config.GeoUpdateInterval)
+	putTop("geo-auto-update", cfg.Config.GeoAutoUpdate)
+	if cfg.Config.GeoUpdateInterval > 0 {
+		putTop("geo-update-interval", cfg.Config.GeoUpdateInterval)
 	}
 	if geoxNode := buildGeoXURLNode(cfg.Config.GeoXURL); geoxNode != nil {
 		putTop("geox-url", geoxNode)
 	}
 
-	if cfg.Config.MixedPort != nil && *cfg.Config.MixedPort > 0 {
-		putTop("mixed-port", *cfg.Config.MixedPort)
+	if cfg.Config.MixedPort > 0 {
+		putTop("mixed-port", cfg.Config.MixedPort)
 	} else {
 		deleteKeys(rootMap, "mixed-port")
 	}
 
-	if cfg.Config.Port != nil && *cfg.Config.Port > 0 {
-		putTop("port", *cfg.Config.Port)
+	if cfg.Config.Port > 0 {
+		putTop("port", cfg.Config.Port)
 	} else {
 		deleteKeys(rootMap, "port")
 	}
 
-	if cfg.Config.SocksPort != nil && *cfg.Config.SocksPort > 0 {
-		putTop("socks-port", *cfg.Config.SocksPort)
+	if cfg.Config.SocksPort > 0 {
+		putTop("socks-port", cfg.Config.SocksPort)
 	} else {
 		deleteKeys(rootMap, "socks-port")
 	}
@@ -163,15 +152,13 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 	if cfg.Config.ExternalControllerPipe != "" {
 		putTop("external-controller-pipe", cfg.Config.ExternalControllerPipe)
 	}
-	if cfg.Config.Secret != nil {
-		putTop("secret", *cfg.Config.Secret)
-	}
+	putTop("secret", cfg.Config.Secret)
 	if cfg.Config.ExternalUI != "" {
 		putTop("external-ui", cfg.Config.ExternalUI)
 	}
 
-	if cfg.Config.ExternalUIURL != nil && *cfg.Config.ExternalUIURL != "" {
-		putTop("external-ui-url", *cfg.Config.ExternalUIURL)
+	if cfg.Config.ExternalUIURL != "" {
+		putTop("external-ui-url", cfg.Config.ExternalUIURL)
 	} else {
 		deleteKeys(rootMap, "external-ui-url")
 	}
@@ -225,15 +212,11 @@ func buildGeoXURLNode(geox domain.GeoXURLConfig) *yaml.Node {
 	return node
 }
 
-func buildCORSNode(allowPrivateNetwork *bool, allowOrigins []string) *yaml.Node {
+func buildCORSNode(allowPrivate bool, allowOrigins []string) *yaml.Node {
 	corsNode := &yaml.Node{Kind: yaml.MappingNode}
 
 	k1 := &yaml.Node{Kind: yaml.ScalarNode, Value: "allow-private-network"}
 	var v1 yaml.Node
-	allowPrivate := true
-	if allowPrivateNetwork != nil {
-		allowPrivate = *allowPrivateNetwork
-	}
 	_ = v1.Encode(allowPrivate)
 
 	k2 := &yaml.Node{Kind: yaml.ScalarNode, Value: "allow-origins"}
@@ -326,16 +309,6 @@ func findKey(node *yaml.Node, key string) (int, *yaml.Node) {
 		}
 	}
 	return -1, nil
-}
-
-func popKey(node *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
-	idx, v := findKey(node, key)
-	if idx > 0 {
-		k := node.Content[idx-1]
-		node.Content = append(node.Content[:idx-1], node.Content[idx+1:]...)
-		return k, v
-	}
-	return nil, nil
 }
 
 func getString(node *yaml.Node, key string) string {
