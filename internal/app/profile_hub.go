@@ -17,7 +17,10 @@ import (
 	"mihomo-tray/internal/state"
 )
 
-const maxConcurrentProfileUpdates = 3
+const (
+	maxConcurrentProfileUpdates  = 3
+	activeProfilePrecheckTimeout = 3 * time.Minute
+)
 
 var (
 	ErrProfileUpdating = errors.New("订阅正在更新中，请稍候")
@@ -155,7 +158,7 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 	fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	usedDirect, err := h.fetchAndCommit(fCtx, activePath, p.URL, &p, true)
+	usedDirect, err := h.fetchAndCommit(fCtx, activePath, p.URL, &p, true, false)
 	if err != nil {
 		return fmt.Errorf("远程拉取恢复失败: %w", err)
 	}
@@ -209,7 +212,7 @@ func (h *ProfileHub) AddRemote(ctx context.Context, rawName, url string, autoUpd
 		Interval:   interval,
 	}
 
-	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, newItem.URL, &newItem, false)
+	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, newItem.URL, &newItem, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -236,7 +239,7 @@ func (h *ProfileHub) UpdateRemote(ctx context.Context, targetRelPath string) err
 	h.setSyncStatus(targetRelPath, state.ProfileSyncUpdating)
 	defer h.setSyncStatus(targetRelPath, state.ProfileSyncIdle)
 
-	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, p.URL, &p, true)
+	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, p.URL, &p, true, true)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && ctx.Err() == nil &&
 			!errors.Is(err, config.ErrProfileNotFound) &&
@@ -351,7 +354,7 @@ func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL st
 		h.setSyncStatus(p.Path, state.ProfileSyncUpdating)
 		defer h.setSyncStatus(p.Path, state.ProfileSyncIdle)
 
-		usedDirect, err := h.fetchAndCommit(ctx, p.Path, cleanURL, &p, true)
+		usedDirect, err := h.fetchAndCommit(ctx, p.Path, cleanURL, &p, true, true)
 		if err != nil {
 			return false, err
 		}
@@ -405,7 +408,7 @@ func (h *ProfileHub) ValidateSource(sourcePath string) error {
 	return h.validateBytes(content)
 }
 
-func (h *ProfileHub) fetchAndCommit(ctx context.Context, targetRelPath, url string, item *domain.ProfileItem, requireExists bool) (bool, error) {
+func (h *ProfileHub) fetchAndCommit(ctx context.Context, targetRelPath, url string, item *domain.ProfileItem, requireExists, precheckActive bool) (bool, error) {
 	res, err := h.cfg.FetchRemoteProfile(ctx, targetRelPath, url, h.getActiveProxyPort())
 	if err != nil {
 		return false, err
@@ -419,6 +422,16 @@ func (h *ProfileHub) fetchAndCommit(ctx context.Context, targetRelPath, url stri
 
 	if err := h.validateBytes(tempBytes); err != nil {
 		return false, err
+	}
+
+	if precheckActive && targetRelPath == h.cfg.GetActivePath() {
+		prep, err := core.ComposeRuntimeYAML(h.cfg.GetConfig(), tempBytes)
+		if err != nil {
+			return false, err
+		}
+		if err := core.TestConfig(ctx, core.GetKernelPath(h.cfg.BaseDir()), h.cfg.BaseDir(), prep.YAML, activeProfilePrecheckTimeout); err != nil {
+			return false, err
+		}
 	}
 
 	item.Upload = res.Upload
