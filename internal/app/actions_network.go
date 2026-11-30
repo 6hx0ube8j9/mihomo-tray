@@ -6,6 +6,7 @@ import (
 
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 // ============================================================================
@@ -26,8 +27,8 @@ func (a *Application) handleToggleProxy(ctx context.Context, cmd domain.UIComman
 
 func (a *Application) handleToggleTun(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
-
-	if enable && !a.Platform.IsAdmin() {
+	
+	if enable && !sys.IsAdmin() {
 		a.runExclusiveAction(ctx, state.ActionRestart, "TUN 模式", func() error {
 			if a.Cfg.GetConfig().Config.Tun.Enable {
 				return nil
