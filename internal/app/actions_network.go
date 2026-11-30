@@ -85,7 +85,7 @@ func (a *Application) handleRequestEditPort(ctx context.Context, _ domain.UIComm
 			if err != nil {
 				return err
 			}
-			if changed && a.Cfg.GetConfig().IsSystemProxyEnabled() {
+			if changed && a.Cfg.GetConfig().General.SystemProxy {
 				a.ProxyGuard.Sync()
 			}
 			return nil
