@@ -3,12 +3,15 @@ package config
 import (
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/netutil"
 	"mihomo-tray/internal/random"
 )
+
+const unsetSecretSentinel = "\x00"
 
 func applyDefaults(cfg *domain.TrayConfig) bool {
 	isTainted := false
@@ -21,27 +24,14 @@ func applyDefaults(cfg *domain.TrayConfig) bool {
 }
 
 func applyGeneralDefaults(gen *domain.GeneralConfig, isTainted *bool) {
-	setIfNil(&gen.Autostart, domain.DefaultAutostart, isTainted)
-	setIfNil(&gen.RemoteWebUI, domain.DefaultRemoteWebUI, isTainted)
-	setIfNil(&gen.CustomBrowserEnabled, domain.DefaultCustomBrowserEnabled, isTainted)
-	setIfNil(&gen.SystemProxy, domain.DefaultSystemProxy, isTainted)
-
-	if gen.WebOpenMode == nil {
-		mode := domain.DefaultWebOpenMode
-		gen.WebOpenMode = &mode
+	if normalized := domain.NormalizeWebOpenMode(gen.WebOpenMode); normalized != gen.WebOpenMode {
+		gen.WebOpenMode = normalized
 		*isTainted = true
-	} else {
-		normalized := domain.NormalizeWebOpenMode(*gen.WebOpenMode)
-		if normalized != *gen.WebOpenMode {
-			gen.WebOpenMode = &normalized
-			*isTainted = true
-		}
 	}
 
-	sanitizeTrimmedString(&gen.CustomBrowserPath, "", isTainted)
-
-	if *gen.CustomBrowserEnabled && *gen.CustomBrowserPath == "" {
-		*gen.CustomBrowserEnabled = false
+	sanitizeTrimmedString(&gen.CustomBrowserPath, isTainted)
+	if gen.CustomBrowserEnabled && gen.CustomBrowserPath == "" {
+		gen.CustomBrowserEnabled = false
 		*isTainted = true
 	}
 
@@ -55,12 +45,12 @@ func applyGeneralDefaults(gen *domain.GeneralConfig, isTainted *bool) {
 		*isTainted = true
 	}
 
-	if gen.RemoteWebUIURL == nil || !netutil.IsValidHTTPURL(strings.TrimSpace(*gen.RemoteWebUIURL)) {
-		url := domain.DefaultRemoteWebUIURL
-		gen.RemoteWebUIURL = &url
+	trimmedRemoteURL := strings.TrimSpace(gen.RemoteWebUIURL)
+	if !netutil.IsValidHTTPURL(trimmedRemoteURL) {
+		gen.RemoteWebUIURL = domain.DefaultRemoteWebUIURL
 		*isTainted = true
-	} else if trimmed := strings.TrimSpace(*gen.RemoteWebUIURL); trimmed != *gen.RemoteWebUIURL {
-		gen.RemoteWebUIURL = &trimmed
+	} else if trimmedRemoteURL != gen.RemoteWebUIURL {
+		gen.RemoteWebUIURL = trimmedRemoteURL
 		*isTainted = true
 	}
 }
@@ -70,11 +60,12 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 	sanitizePort(&kcfg.Port, domain.DefaultPort, isTainted)
 	sanitizePort(&kcfg.SocksPort, domain.DefaultSocksPort, isTainted)
 
-	setIfNil(&kcfg.AllowLan, domain.DefaultAllowLan, isTainted)
-	setIfNil(&kcfg.UnifiedDelay, domain.DefaultUnifiedDelay, isTainted)
+	if kcfg.GeoUpdateInterval <= 0 {
+		slog.Warn("Geo 更新间隔非法，已恢复默认", "invalid", kcfg.GeoUpdateInterval, "default", domain.DefaultGeoUpdateInterval)
+		kcfg.GeoUpdateInterval = domain.DefaultGeoUpdateInterval
+		*isTainted = true
+	}
 
-	setIfNil(&kcfg.GeoAutoUpdate, domain.DefaultGeoAutoUpdate, isTainted)
-	sanitizeGeoUpdateInterval(&kcfg.GeoUpdateInterval, domain.DefaultGeoUpdateInterval, isTainted)
 	sanitizeGeoURL(&kcfg.GeoXURL.MMDB, domain.DefaultGeoXURLMMDB, isTainted)
 	sanitizeGeoURL(&kcfg.GeoXURL.ASN, domain.DefaultGeoXURLASN, isTainted)
 	sanitizeGeoURL(&kcfg.GeoXURL.GeoIP, domain.DefaultGeoXURLGeoIP, isTainted)
@@ -114,34 +105,30 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 
 	setIfEmpty(&kcfg.ExternalUI, domain.DefaultExternalUI, isTainted)
 	setIfEmpty(&kcfg.ExternalUIName, domain.DefaultExternalUIName, isTainted)
-	setIfNil(&kcfg.ExternalUIURL, domain.DefaultExternalUIURL, isTainted)
+	sanitizeTrimmedString(&kcfg.ExternalUIURL, isTainted)
 
 	kcfg.ExternalControllerPipe = domain.IPCNamedPipe
 
-	setIfNil(&kcfg.ExternalControllerCors.AllowPrivateNetwork, domain.DefaultAllowPrivateNetwork, isTainted)
 	if kcfg.ExternalControllerCors.AllowOrigins == nil {
-		kcfg.ExternalControllerCors.AllowOrigins = append([]string(nil), domain.DefaultAllowOrigins...)
+		kcfg.ExternalControllerCors.AllowOrigins = slices.Clone(domain.DefaultAllowOrigins)
 		*isTainted = true
 	}
 
-	if kcfg.Secret == nil {
-		s := random.String(domain.DefaultSecretLength)
-		kcfg.Secret = &s
+	if kcfg.Secret == unsetSecretSentinel {
+		kcfg.Secret = random.String(domain.DefaultSecretLength)
 		*isTainted = true
 	} else {
-		trimmedSecret := strings.TrimSpace(*kcfg.Secret)
+		trimmedSecret := strings.TrimSpace(kcfg.Secret)
 		if !domain.IsValidSecret(trimmedSecret) {
-			s := random.String(domain.DefaultSecretLength)
-			kcfg.Secret = &s
+			kcfg.Secret = random.String(domain.DefaultSecretLength)
 			*isTainted = true
 			slog.Warn("接口访问密码包含非法字符，已自动重新生成")
 		} else if netutil.IsPublicAddress(kcfg.ExternalController) && trimmedSecret == "" {
-			s := random.String(domain.DefaultSecretLength)
-			kcfg.Secret = &s
+			kcfg.Secret = random.String(domain.DefaultSecretLength)
 			*isTainted = true
 			slog.Warn("外网监听未设置密码，已自动生成随机密码")
-		} else if trimmedSecret != *kcfg.Secret {
-			kcfg.Secret = &trimmedSecret
+		} else if trimmedSecret != kcfg.Secret {
+			kcfg.Secret = trimmedSecret
 			*isTainted = true
 		}
 	}
@@ -185,11 +172,7 @@ func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 		*tainted = true
 	}
 
-	trimmedURL := strings.TrimSpace(item.URL)
-	if trimmedURL != item.URL {
-		item.URL = trimmedURL
-		*tainted = true
-	}
+	sanitizeTrimmedString(&item.URL, tainted)
 
 	if item.URL == "" {
 		if item.AutoUpdate || item.Interval != 0 || item.LastUpdate != 0 ||
@@ -220,29 +203,10 @@ func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 	}
 }
 
-func sanitizePort(portPtr **int, defPort int, tainted *bool) {
-	if *portPtr == nil {
-		p := defPort
-		*portPtr = &p
-		*tainted = true
-		return
-	}
-	val := **portPtr
-	if !netutil.IsValidPort(val) {
-		slog.Warn("端口配置非法，已恢复默认", "invalid", val, "default", defPort)
-		p := defPort
-		*portPtr = &p
-		*tainted = true
-	}
-}
-
-func sanitizeGeoUpdateInterval(intervalPtr **int, def int, tainted *bool) {
-	if *intervalPtr == nil || **intervalPtr <= 0 {
-		if *intervalPtr != nil {
-			slog.Warn("Geo 更新间隔非法，已恢复默认", "invalid", **intervalPtr, "default", def)
-		}
-		v := def
-		*intervalPtr = &v
+func sanitizePort(port *int, defPort int, tainted *bool) {
+	if !netutil.IsValidPort(*port) {
+		slog.Warn("端口配置非法，已恢复默认", "invalid", *port, "default", defPort)
+		*port = defPort
 		*tainted = true
 	}
 }
@@ -263,16 +227,10 @@ func sanitizeGeoURL(val *string, def string, tainted *bool) {
 	}
 }
 
-func sanitizeTrimmedString(ptr **string, def string, tainted *bool) {
-	if *ptr == nil {
-		val := def
-		*ptr = &val
-		*tainted = true
-		return
-	}
-	trimmed := strings.TrimSpace(**ptr)
-	if trimmed != **ptr {
-		*ptr = &trimmed
+func sanitizeTrimmedString(val *string, tainted *bool) {
+	trimmed := strings.TrimSpace(*val)
+	if trimmed != *val {
+		*val = trimmed
 		*tainted = true
 	}
 }
@@ -321,14 +279,6 @@ func normalizeKernelLogLevel(level string) (string, bool) {
 		return "silent", true
 	default:
 		return "", false
-	}
-}
-
-func setIfNil[T any](ptr **T, def T, tainted *bool) {
-	if *ptr == nil {
-		val := def
-		*ptr = &val
-		*tainted = true
 	}
 }
 
