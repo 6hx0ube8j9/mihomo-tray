@@ -63,8 +63,7 @@ func (g *ProxyGuard) SetProxy(enable bool) error {
 	}
 
 	g.cfg.Update(func(c *domain.TrayConfig) {
-		b := true
-		c.General.SystemProxy = &b
+		c.General.SystemProxy = true
 	})
 	g.lastAppliedPort = portStr
 	return nil
@@ -82,7 +81,7 @@ func (g *ProxyGuard) syncInternal() bool {
 	g.mu.Lock()
 
 	cfg := g.cfg.GetConfig()
-	wantEnable := cfg.IsSystemProxyEnabled()
+	wantEnable := cfg.General.SystemProxy
 	portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
 
 	if !wantEnable || g.st.GetPhase() != domain.PhaseRunning {
@@ -141,10 +140,9 @@ func (g *ProxyGuard) disableInternal() {
 
 func (g *ProxyGuard) disableInternalLocked() {
 	cfg := g.cfg.GetConfig()
-	if cfg.IsSystemProxyEnabled() {
+	if cfg.General.SystemProxy {
 		g.cfg.Update(func(c *domain.TrayConfig) {
-			b := false
-			c.General.SystemProxy = &b
+			c.General.SystemProxy = false
 		})
 	}
 
@@ -165,7 +163,7 @@ func (g *ProxyGuard) HandleStatusChange(ctx context.Context, status sys.ProxySta
 		return
 	}
 	cfg := g.cfg.GetConfig()
-	if !cfg.IsSystemProxyEnabled() {
+	if !cfg.General.SystemProxy {
 		return
 	}
 
@@ -216,7 +214,7 @@ func (g *ProxyGuard) reconcileDisconnection(ctx context.Context, expectedServer 
 		case <-timer.C:
 		}
 
-		if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().IsSystemProxyEnabled() {
+		if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
 			return
 		}
 
