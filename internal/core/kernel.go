@@ -17,7 +17,7 @@ import (
 const (
 	maxCrashWindow      = 30 * time.Minute
 	readyTimeout        = 60 * time.Second
-	readyPollInterval   = 200 * time.Millisecond
+	readyPollInterval   = 100 * time.Millisecond
 	slowPollInterval    = 2 * time.Second
 	quickCrashThreshold = 5 * time.Second
 	maxConsecutiveCrash = 5
