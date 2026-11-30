@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +22,9 @@ const (
 	readyPollInterval   = 100 * time.Millisecond
 	slowPollInterval    = 2 * time.Second
 	quickCrashThreshold = 5 * time.Second
-	maxConsecutiveCrash = 5
+	maxConsecutiveCrash = 3
 	defaultRestartDelay = 500 * time.Millisecond
-	maxRestartDelay     = 15 * time.Second
+	maxRestartDelay     = 5 * time.Second
 )
 
 var ErrKernelExitedEarly = errors.New("内核进程已提前退出")
@@ -81,27 +83,24 @@ func (b *crashBackoff) advanceDelay() {
 }
 
 type KernelManager struct {
-	baseDir     string
-	isExitingFn func() bool
-	api         *APIClient
-	logger      *logger.CoreLogger
-	runner      *ProcessRunner
+	baseDir string
+	api     *APIClient
+	logger  *logger.CoreLogger
+	runner  *ProcessRunner
 
-	mu               sync.Mutex
-	isPaused         bool
-	hasPendingOrigin bool
-	pendingOrigin    domain.ActionOrigin
-	wakeCh           chan struct{}
+	mu       sync.Mutex
+	isPaused bool
+	gen      uint64
+	wakeCh   chan struct{}
 }
 
-func NewKernelManager(baseDir string, isExiting func() bool, api *APIClient) *KernelManager {
+func NewKernelManager(baseDir string, api *APIClient) *KernelManager {
 	return &KernelManager{
-		baseDir:     baseDir,
-		isExitingFn: isExiting,
-		api:         api,
-		logger:      logger.NewCoreLogger(baseDir),
-		runner:      NewProcessRunner(GetKernelPath(baseDir)),
-		wakeCh:      make(chan struct{}, 1),
+		baseDir: baseDir,
+		api:     api,
+		logger:  logger.NewCoreLogger(baseDir),
+		runner:  NewProcessRunner(GetKernelPath(baseDir)),
+		wakeCh:  make(chan struct{}, 1),
 	}
 }
 
@@ -116,65 +115,54 @@ func (km *KernelManager) Close() {
 
 func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.KernelEvent) {
 	backoff := newCrashBackoff()
-	activeOrigin := domain.OriginSystem
-
 	km.runner.CleanupOrphans()
 
 	for {
-		if ctx.Err() != nil || km.isExiting() {
+		if ctx.Err() != nil {
 			km.runner.Kill()
 			return
 		}
 
 		if km.waitIfPaused(ctx) {
 			backoff.reset()
-			activeOrigin = domain.OriginSystem
 			continue
 		}
 
-		if origin, ok := km.consumePendingOrigin(); ok {
-			activeOrigin = origin
-		}
-
-		res := km.runSession(ctx, eventCh, activeOrigin)
+		sessionGen := km.currentGen()
+		res := km.runSession(ctx, eventCh)
 		if res.isAppExiting {
 			return
 		}
 
-		if res.wasReady {
-			activeOrigin = domain.OriginSystem
+		if km.currentGen() != sessionGen {
+			backoff.reset()
+			if !emitKernelEvent(ctx, eventCh, domain.KernelEvent{Type: domain.EventKernelStopped}) {
+				return
+			}
+			continue
 		}
 
 		var exitEvent domain.KernelEventType
 		var haltErr error
-		eventOrigin := activeOrigin
 		halted := false
 
 		if res.isCrash {
-			halted, haltErr = km.handleSessionCrash(res, &backoff)
+			halted, haltErr = km.handleSessionCrash(res, sessionGen, &backoff)
 			if halted {
 				exitEvent = domain.EventKernelHalted
-				activeOrigin = domain.OriginSystem
 			} else {
 				exitEvent = domain.EventKernelCrashed
 			}
 		} else {
 			backoff.reset()
-			activeOrigin = domain.OriginSystem
 			exitEvent = domain.EventKernelStopped
 		}
 
-		select {
-		case <-ctx.Done():
+		if !emitKernelEvent(ctx, eventCh, domain.KernelEvent{Type: exitEvent, Err: haltErr}) {
 			return
-		case eventCh <- domain.KernelEvent{
-			Type:   exitEvent,
-			Origin: eventOrigin,
-			Err:    haltErr,
-		}:
 		}
 
-		if halted {
+		if halted || km.currentGen() != sessionGen {
 			continue
 		}
 
@@ -182,7 +170,16 @@ func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.Ke
 	}
 }
 
-func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.KernelEvent, origin domain.ActionOrigin) sessionResult {
+func emitKernelEvent(ctx context.Context, eventCh chan<- domain.KernelEvent, ev domain.KernelEvent) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case eventCh <- ev:
+		return true
+	}
+}
+
+func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.KernelEvent) sessionResult {
 	absBaseDir, _ := filepath.Abs(km.baseDir)
 	target := GetKernelPath(absBaseDir)
 	runtimeAbs := filepath.Join(absBaseDir, domain.RuntimeConfigName)
@@ -193,10 +190,9 @@ func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.K
 
 	if err := km.runner.Start(absBaseDir, target, args, errBuf); err != nil {
 		return sessionResult{
-			runDuration:  0,
 			isCrash:      true,
 			startErr:     err,
-			isAppExiting: ctx.Err() != nil || km.isExiting(),
+			isAppExiting: ctx.Err() != nil || sys.IsSystemShuttingDown(),
 		}
 	}
 	if km.api != nil {
@@ -210,14 +206,11 @@ func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.K
 	timedOut := false
 	switch readyErr {
 	case nil:
-		select {
-		case <-ctx.Done():
+		if !emitKernelEvent(ctx, eventCh, domain.KernelEvent{Type: domain.EventKernelReady}) {
 			km.runner.Kill()
-			return sessionResult{isAppExiting: true}
-		case eventCh <- domain.KernelEvent{Type: domain.EventKernelReady, Origin: origin}:
 		}
 	case context.DeadlineExceeded:
-		if !km.runner.IsKilledByUs() && !km.isExiting() && ctx.Err() == nil {
+		if !km.runner.IsKilledByUs() && ctx.Err() == nil {
 			timedOut = true
 			km.runner.Kill()
 		}
@@ -226,8 +219,7 @@ func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.K
 	waitErr := km.runner.Wait(ctx)
 	runDuration := time.Since(startTime)
 
-	isShutdown := sys.IsSystemShuttingDown()
-	isAppExiting := ctx.Err() != nil || km.isExiting() || isShutdown
+	isAppExiting := ctx.Err() != nil || sys.IsSystemShuttingDown()
 	isCrash := !isAppExiting && (timedOut || ((waitErr != nil || readyErr != nil) && !km.runner.IsKilledByUs()))
 
 	return sessionResult{
@@ -245,6 +237,7 @@ func (km *KernelManager) WaitForReady(ctx context.Context) error {
 		return nil
 	}
 
+	procDone := km.runner.Done()
 	ticker := time.NewTicker(readyPollInterval)
 	defer ticker.Stop()
 
@@ -255,56 +248,50 @@ func (km *KernelManager) WaitForReady(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-procDone:
+			return ErrKernelExitedEarly
 		case <-ticker.C:
-			if km.isExiting() {
-				return context.Canceled
-			}
-
-			if !km.runner.IsRunning() {
-				return ErrKernelExitedEarly
-			}
-
 			reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			err := km.api.Ping(reqCtx)
 			cancel()
-
 			if err == nil {
 				return nil
 			}
 
-			if time.Since(startTime) > 10*time.Second {
-				if !hasLoggedSlow {
-					ticker.Reset(slowPollInterval)
-					slog.Info("等待内核启动中...")
-					hasLoggedSlow = true
-				}
+			select {
+			case <-procDone:
+				return ErrKernelExitedEarly
+			default:
+			}
+
+			if !hasLoggedSlow && time.Since(startTime) > 10*time.Second {
+				ticker.Reset(slowPollInterval)
+				slog.Info("等待内核启动中...")
+				hasLoggedSlow = true
 			}
 		}
 	}
 }
 
-func (km *KernelManager) writeCrashLog(crashLog string) bool {
-	if km.logger == nil || crashLog == "" {
-		return false
-	}
-	written := false
-	for _, line := range strings.Split(crashLog, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && km.logger.WriteLog(line) {
-			written = true
-		}
-	}
-	return written
-}
-
-func (km *KernelManager) handleSessionCrash(res sessionResult, backoff *crashBackoff) (halted bool, haltErr error) {
+func (km *KernelManager) handleSessionCrash(res sessionResult, sessionGen uint64, backoff *crashBackoff) (halted bool, haltErr error) {
 	if res.startErr != nil {
+		if errors.Is(res.startErr, os.ErrNotExist) {
+			slog.Error("内核可执行文件缺失，已暂停", "err", res.startErr)
+			backoff.reset()
+			if km.haltIfCurrent(sessionGen) {
+				return true, res.startErr
+			}
+			return false, nil
+		}
+
 		isFirst := backoff.count == 0
 		if backoff.recordCrash(res.runDuration) {
 			slog.Error("内核连续启动失败，已暂停", "err", res.startErr)
 			backoff.reset()
-			km.HaltDaemon()
-			return true, res.startErr
+			if km.haltIfCurrent(sessionGen) {
+				return true, res.startErr
+			}
+			return false, nil
 		}
 		if isFirst {
 			slog.Error("启动内核进程失败", "err", res.startErr)
@@ -313,7 +300,8 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, backoff *crashBac
 		return false, nil
 	}
 
-	hasCoreLog := km.writeCrashLog(res.crashLog)
+	summary := analyzeKernelLog(res.crashLog)
+	hasCoreLog := km.logger != nil && km.logger.WriteErrors(summary.errorLines)
 
 	logCrash := func(msg string) {
 		if hasCoreLog {
@@ -325,21 +313,22 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, backoff *crashBac
 	if res.timedOut {
 		logCrash("内核启动超时，已暂停")
 		backoff.reset()
-		km.HaltDaemon()
-		if errMsg := extractLastFatalError(res.crashLog); errMsg != "" {
+		if !km.haltIfCurrent(sessionGen) {
+			return false, nil
+		}
+		if errMsg := summary.primaryError(); errMsg != "" {
 			return true, &ConfigError{Msg: errMsg}
 		}
 		return true, context.DeadlineExceeded
 	}
 
-	upper := strings.ToUpper(res.crashLog)
-	isFatal := strings.Contains(upper, "FATA") || strings.Contains(upper, "PANIC")
-
-	if isFatal {
+	if summary.hasFatal {
 		logCrash("内核致命错误，已暂停")
 		backoff.reset()
-		km.HaltDaemon()
-		if errMsg := extractLastFatalError(res.crashLog); errMsg != "" {
+		if !km.haltIfCurrent(sessionGen) {
+			return false, nil
+		}
+		if errMsg := summary.primaryError(); errMsg != "" {
 			return true, &ConfigError{Msg: errMsg}
 		}
 		return true, errors.New("内核致命错误")
@@ -354,8 +343,10 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, backoff *crashBac
 	if backoff.recordCrash(res.runDuration) {
 		logCrash("内核连续异常退出，已暂停")
 		backoff.reset()
-		km.HaltDaemon()
-		if errMsg := extractLastFatalError(res.crashLog); errMsg != "" {
+		if !km.haltIfCurrent(sessionGen) {
+			return false, nil
+		}
+		if errMsg := summary.primaryError(); errMsg != "" {
 			return true, &ConfigError{Msg: errMsg}
 		}
 		return true, errors.New("内核连续异常退出")
@@ -365,21 +356,25 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, backoff *crashBac
 	return false, nil
 }
 
-func (km *KernelManager) consumePendingOrigin() (domain.ActionOrigin, bool) {
+func (km *KernelManager) currentGen() uint64 {
 	km.mu.Lock()
 	defer km.mu.Unlock()
-
-	if !km.hasPendingOrigin {
-		return domain.OriginSystem, false
-	}
-	origin := km.pendingOrigin
-	km.hasPendingOrigin = false
-	km.pendingOrigin = domain.OriginSystem
-	return origin, true
+	return km.gen
 }
 
-func (km *KernelManager) isExiting() bool {
-	return km.isExitingFn != nil && km.isExitingFn()
+func (km *KernelManager) haltIfCurrent(sessionGen uint64) bool {
+	km.mu.Lock()
+	if km.gen != sessionGen {
+		km.mu.Unlock()
+		return false
+	}
+	km.isPaused = true
+	select {
+	case <-km.wakeCh:
+	default:
+	}
+	km.mu.Unlock()
+	return true
 }
 
 func (km *KernelManager) waitIfPaused(ctx context.Context) bool {
@@ -433,11 +428,10 @@ func (km *KernelManager) KillCurrent() {
 	}
 }
 
-func (km *KernelManager) Restart(origin domain.ActionOrigin) {
+func (km *KernelManager) Restart() {
 	km.mu.Lock()
+	km.gen++
 	km.isPaused = false
-	km.pendingOrigin = origin
-	km.hasPendingOrigin = true
 	km.mu.Unlock()
 
 	km.KillCurrent()
@@ -445,4 +439,125 @@ func (km *KernelManager) Restart(origin domain.ActionOrigin) {
 	case km.wakeCh <- struct{}{}:
 	default:
 	}
+}
+
+type kernelLogSummary struct {
+	hasFatal     bool
+	lastFatalMsg string
+	lastErrorMsg string
+	errorLines   []string
+}
+
+func (s kernelLogSummary) primaryError() string {
+	if s.lastFatalMsg != "" {
+		return s.lastFatalMsg
+	}
+	return s.lastErrorMsg
+}
+
+func analyzeKernelLog(logText string) kernelLogSummary {
+	var summary kernelLogSummary
+	var lastWritten string
+
+	for _, line := range strings.Split(logText, "\n") {
+		isErr, isFatal, msg := parseKernelLogLine(line)
+		if !isErr || msg == "" {
+			continue
+		}
+		if isFatal {
+			summary.hasFatal = true
+			summary.lastFatalMsg = msg
+		}
+		summary.lastErrorMsg = msg
+
+		if msg != lastWritten {
+			summary.errorLines = append(summary.errorLines, msg)
+			lastWritten = msg
+		}
+	}
+
+	return summary
+}
+
+func parseKernelLogLine(raw string) (isError bool, isFatal bool, msg string) {
+	line := strings.TrimSpace(raw)
+	if line == "" {
+		return false, false, ""
+	}
+
+	lower := strings.ToLower(line)
+	if strings.HasPrefix(lower, "panic:") || strings.HasPrefix(lower, "fatal error:") {
+		return true, true, line
+	}
+
+	if _, afterLevel, ok := strings.Cut(lower, "level="); ok {
+		lvl := afterLevel
+		if end := strings.IndexAny(afterLevel, " \t"); end != -1 {
+			lvl = afterLevel[:end]
+		}
+		lvl = strings.Trim(lvl, `"'`)
+
+		switch lvl {
+		case "fatal", "panic":
+			return true, true, extractLogrusMsg(line)
+		case "error":
+			return true, false, extractLogrusMsg(line)
+		default:
+			return false, false, ""
+		}
+	}
+
+	if strings.HasPrefix(lower, "fata[") || strings.HasPrefix(lower, "[fatal]") {
+		if _, after, ok := strings.Cut(line, "]"); ok {
+			if trimmed := strings.TrimSpace(after); trimmed != "" {
+				return true, true, trimmed
+			}
+		}
+		return true, true, line
+	}
+
+	if strings.HasPrefix(lower, "erro[") || strings.HasPrefix(lower, "err[") || strings.HasPrefix(lower, "[error]") {
+		if _, after, ok := strings.Cut(line, "]"); ok {
+			if trimmed := strings.TrimSpace(after); trimmed != "" {
+				return true, false, trimmed
+			}
+		}
+		return true, false, line
+	}
+
+	return false, false, ""
+}
+
+func extractLogrusMsg(line string) string {
+	_, after, ok := strings.Cut(line, "msg=")
+	if !ok {
+		return line
+	}
+	after = strings.TrimSpace(after)
+	if after == "" {
+		return ""
+	}
+	if !strings.HasPrefix(after, `"`) {
+		msg, _, _ := strings.Cut(after, "\n")
+		return strings.TrimSpace(strings.TrimRight(msg, "\r"))
+	}
+
+	escaped := false
+	for i := 1; i < len(after); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if after[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if after[i] == '"' {
+			if unquoted, err := strconv.Unquote(after[:i+1]); err == nil {
+				return strings.TrimSpace(unquoted)
+			}
+			return strings.TrimSpace(strings.ReplaceAll(after[1:i], `\"`, `"`))
+		}
+	}
+	return strings.TrimSpace(strings.Trim(after, `"`))
 }
