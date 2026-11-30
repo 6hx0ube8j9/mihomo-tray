@@ -170,7 +170,6 @@ func (a *Application) FallbackToEmpty(ctx context.Context, reason string) {
 
 	a.Cfg.Update(func(c *domain.TrayConfig) {
 		c.Profiles.Active = ""
-		bProxy := false
 		c.General.SystemProxy = false
 		c.Config.Tun.Enable = false
 	})
