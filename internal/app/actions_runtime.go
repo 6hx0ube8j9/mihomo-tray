@@ -7,6 +7,7 @@ import (
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/logger"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 // ============================================================================
@@ -73,22 +74,22 @@ func (a *Application) handleRestartKernel(ctx context.Context, _ domain.UIComman
 
 func (a *Application) handleOpenBaseDir(ctx context.Context, _ domain.UICommand) {
 	a.asyncRunError(ctx, "打开主目录", func() error {
-		return a.Platform.OpenFolder(a.Cfg.BaseDir())
+		return sys.ExecuteSystemCommand(a.Cfg.BaseDir())
 	})
 }
 
 func (a *Application) handleOpenAppConfig(ctx context.Context, _ domain.UICommand) {
 	a.asyncRunError(ctx, "打开程序配置", func() error {
 		jsonPath := filepath.Join(a.Cfg.BaseDir(), domain.TrayConfigName)
-		return a.Platform.OpenFile(jsonPath)
+		return sys.ExecuteSystemCommand(jsonPath)
 	})
 }
 
 func (a *Application) handleToggleAutoStart(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
-	if a.Platform.IsAdmin() {
+	if sys.IsAdmin() {
 		a.asyncRunError(ctx, "开机自启", func() error {
-			if err := a.Platform.SetAutoStartTask(enable); err != nil {
+			if err := sys.ToggleAutoStart(domain.AppTaskName, a.Cfg.ExePath(), a.Cfg.BaseDir(), enable); err != nil {
 				return err
 			}
 			a.Cfg.Update(func(c *domain.TrayConfig) {
@@ -119,7 +120,7 @@ func (a *Application) handleToggleAutoStart(ctx context.Context, cmd domain.UICo
 
 func (a *Application) handleToggleRunAsAdmin(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
-	if !enable || a.Platform.IsAdmin() {
+	if !enable || sys.IsAdmin() {
 		a.asyncRunError(ctx, "管理员模式", func() error {
 			a.Cfg.Update(func(c *domain.TrayConfig) {
 				c.General.RunAsAdmin = enable
