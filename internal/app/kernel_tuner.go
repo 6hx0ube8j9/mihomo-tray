@@ -123,7 +123,7 @@ func (t *KernelTuner) SwitchMode(ctx context.Context, mode string) error {
 }
 
 func (t *KernelTuner) ToggleAllowLan(ctx context.Context, enable bool) error {
-	if enable == t.cfg.GetConfig().EffectiveAllowLan() {
+	if enable == t.cfg.GetConfig().Config.AllowLan
 		return nil
 	}
 
@@ -132,14 +132,14 @@ func (t *KernelTuner) ToggleAllowLan(ctx context.Context, enable bool) error {
 	}, func() {
 		t.cfg.Update(func(c *domain.TrayConfig) {
 			b := enable
-			c.Config.AllowLan = &b
+			c.Config.AllowLan = enable
 		})
 	})
 }
 
 func (t *KernelTuner) GetPortSnapshot() (mixed, socks, httpPort int) {
 	cfg := t.cfg.GetConfig()
-	return cfg.EffectiveMixedPort(), cfg.EffectiveSocksPort(), cfg.EffectivePort()
+	return cfg.Config.MixedPort, cfg.Config.SocksPort, cfg.Config.Port
 }
 
 func (t *KernelTuner) ApplyPortConfig(ctx context.Context, mixed, socks, httpPort int) (bool, error) {
@@ -163,9 +163,9 @@ func (t *KernelTuner) ApplyPortConfig(ctx context.Context, mixed, socks, httpPor
 	commit := func() {
 		t.cfg.Update(func(c *domain.TrayConfig) {
 			m, sk, h := mixed, socks, httpPort
-			c.Config.MixedPort = &m
-			c.Config.SocksPort = &sk
-			c.Config.Port = &h
+			c.Config.MixedPort = mixed
+			c.Config.SocksPort = socks
+			c.Config.Port = httpPort
 		})
 	}
 
