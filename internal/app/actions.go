@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"os"
 	"time"
 
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 const (
@@ -97,13 +100,20 @@ func (a *Application) asyncRunError(ctx context.Context, title string, task func
 func (a *Application) elevateAndRestart(commit func(), rollback func()) error {
 	commit()
 
-	restarted, err := a.Platform.Elevate()
-	if err != nil || !restarted {
-		rollback()
-		return err
+	if !sys.IsAdmin() {
+		restartingArg := fmt.Sprintf("--restarting=%d", os.Getpid())
+		if err := sys.RunAsAdmin(a.Cfg.ExePath(), a.Cfg.BaseDir(), restartingArg); err != nil {
+			rollback()
+			if sys.IsUserCancelled(err) {
+				return nil
+			}
+			return err
+		}
+		a.ExitForRestart()
+		return nil
 	}
 
-	a.ExitForRestart()
+	rollback()
 	return nil
 }
 
