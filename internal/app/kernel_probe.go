@@ -10,6 +10,7 @@ import (
 	"mihomo-tray/internal/core"
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
+	"mihomo-tray/internal/sys"
 )
 
 const kernelAPIPollTimeout = 1500 * time.Millisecond
@@ -18,16 +19,14 @@ type KernelProbe struct {
 	cfg           *config.Manager
 	st            *state.RuntimeState
 	api           *core.APIClient
-	platform      *Platform
 	tunDropWarned bool
 }
 
-func NewKernelProbe(cfg *config.Manager, st *state.RuntimeState, api *core.APIClient, platform *Platform) *KernelProbe {
+func NewKernelProbe(cfg *config.Manager, st *state.RuntimeState, api *core.APIClient) *KernelProbe {
 	return &KernelProbe{
-		cfg:      cfg,
-		st:       st,
-		api:      api,
-		platform: platform,
+		cfg: cfg,
+		st:  st,
+		api: api,
 	}
 }
 
@@ -115,7 +114,7 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 
 	realAlive := false
 	if wantTun || resp.Tun.Enable || p.st.IsTunAlive() {
-		realAlive = p.platform.IsTunActive(targetDev)
+		realAlive = sys.IsTunActive(targetDev)
 	}
 	if p.st.IsTunAlive() != realAlive {
 		p.st.SetTunAlive(realAlive)
@@ -194,7 +193,7 @@ func (p *KernelProbe) reconcileTunStatus(
 	kernelDevice, targetDev string,
 	realAlive bool,
 ) (rollback bool, reason string, tunDiff *bool, changed bool) {
-	if !p.platform.IsAdmin() {
+	if !sys.IsAdmin() {
 		return false, "", nil, false
 	}
 
