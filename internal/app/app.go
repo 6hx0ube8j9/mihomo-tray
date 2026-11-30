@@ -54,7 +54,7 @@ type Application struct {
 
 func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	api := core.NewAPIClient(domain.IPCNamedPipe)
-	kernel := core.NewKernelManager(cm.BaseDir(), st.IsExiting, api)
+	kernel := core.NewKernelManager(cm.BaseDir(), api)
 
 	app := &Application{
 		Cfg:             cm,
@@ -158,7 +158,6 @@ func (a *Application) SafeShutdown(cancel context.CancelFunc) {
 			cancel()
 		}
 
-		a.KernelDeployer.StopValidation()
 		a.Kernel.Close()
 		slog.Info("应用已退出")
 	})
@@ -212,8 +211,8 @@ func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPa
 		return
 	}
 
-	if err := a.KernelDeployer.PrecheckProfile(ctx, targetRelPath, backgroundPrecheckTimeout); err != nil {
-		if errors.Is(err, core.ErrValidationPreempted) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+    if err := a.KernelDeployer.PrecheckProfile(ctx, targetRelPath, backgroundPrecheckTimeout); err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return
 		}
 		slog.Error("后台订阅预检失败", "path", targetRelPath, "err", err)
@@ -333,8 +332,9 @@ func (a *Application) eventLoop(ctx context.Context) {
 
 		case event := <-a.kernelEventCh:
 			switch event.Type {
-			case domain.EventKernelReady:
+            case domain.EventKernelReady:
 				slog.Info("内核已就绪")
+				a.KernelDeployer.ClearRestartOrigin()
 				a.State.SetPhase(domain.PhaseRunning)
 				if a.Cfg.GetConfig().Config.Tun.Enable {
 					a.State.SetTunRequestedTime(time.Now())
@@ -355,12 +355,14 @@ func (a *Application) eventLoop(ctx context.Context) {
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
 
-			case domain.EventKernelHalted:
+            case domain.EventKernelHalted:
 				slog.Warn("内核已暂停")
+				origin := a.KernelDeployer.LastRestartOrigin()
+				a.KernelDeployer.ClearRestartOrigin()
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
 				if event.Err != nil && !a.State.IsExiting() && !errors.Is(event.Err, context.Canceled) {
-					a.showError(withActionOrigin(ctx, event.Origin), "启动内核", userFacingMessage(event.Err))
+					a.showError(withActionOrigin(ctx, origin), "启动内核", userFacingMessage(event.Err))
 				}
 			}
 			a.Presenter.PushUIState()
