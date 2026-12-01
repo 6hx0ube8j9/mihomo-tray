@@ -3,7 +3,6 @@
 package webui
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -73,7 +72,7 @@ func (m *Manager) cleanupChromium() {
 
 func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, launchGen uint64) error {
 	if browserPath == "" || dataDirName == "" {
-		return errors.New("未找到可用浏览器")
+		return ErrBrowserNotFound
 	}
 	if m.isLaunchStale(launchGen) {
 		return errLaunchAborted
