@@ -328,7 +328,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
 				a.WebUIService.CancelPending()
-				if event.Err != nil && !a.State.IsExiting() && !errors.Is(event.Err, context.Canceled) {
+				if origin != domain.OriginSystem && event.Err != nil && !a.State.IsExiting() && !errors.Is(event.Err, context.Canceled) {
 					a.showError(withActionOrigin(ctx, origin), "启动内核", userFacingMessage(event.Err))
 				}
 			}
