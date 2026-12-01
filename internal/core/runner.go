@@ -86,7 +86,7 @@ func (r *ProcessRunner) Start(workDir, targetExe string, args []string, out io.W
 
 	job, err := sys.NewKillOnCloseJob()
 	if err != nil {
-		slog.Warn("创建进程保护作业失败", "err", err)
+		slog.Warn("创建进程作业失败", "err", err)
 	}
 
 	if err := cmd.Start(); err != nil {
@@ -157,7 +157,7 @@ func (r *ProcessRunner) Wait(ctx context.Context) error {
 
 	err := sess.waitErr
 	if errors.Is(err, exec.ErrWaitDelay) && sess.cmd.ProcessState != nil && sess.cmd.ProcessState.ExitCode() == 0 {
-		slog.Info("内核已退出，准备重新接管")
+		slog.Debug("内核已退出，准备重新接管")
 		return nil
 	}
 	return err
