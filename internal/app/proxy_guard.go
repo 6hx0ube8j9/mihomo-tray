@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,7 +14,10 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-const proxyDisableDebounce = 500 * time.Millisecond
+const (
+	proxyChangeDebounce = 500 * time.Millisecond
+	proxyHealCooldown   = 10 * time.Second
+)
 
 type ProxyGuard struct {
 	cfg           *config.Manager
@@ -23,7 +27,8 @@ type ProxyGuard struct {
 
 	mu              sync.Mutex
 	lastAppliedPort string
-	checkingDisable atomic.Bool
+	lastAutoHeal    time.Time
+	reconciling     atomic.Bool
 }
 
 func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onAlert func(title, msg string), onStateChange func()) *ProxyGuard {
@@ -49,13 +54,13 @@ func (g *ProxyGuard) SetProxy(enable bool) error {
 		return errKernelNotReady
 	}
 
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
 	portStr, hasPort := g.cfg.GetConfig().EffectiveSystemProxyPortStr()
 	if !hasPort {
 		return errNoProxyPort
 	}
-
-	g.mu.Lock()
-	defer g.mu.Unlock()
 
 	if err := sys.EnableSystemProxy(portStr); err != nil {
 		return err
@@ -65,28 +70,24 @@ func (g *ProxyGuard) SetProxy(enable bool) error {
 		c.General.SystemProxy = true
 	})
 	g.lastAppliedPort = portStr
+	g.lastAutoHeal = time.Time{}
 	return nil
 }
 
 func (g *ProxyGuard) Sync() {
-	g.syncInternal()
-}
-
-func (g *ProxyGuard) syncInternal() bool {
 	if g.st.IsExiting() {
-		return false
+		return
 	}
 
 	g.mu.Lock()
 
 	cfg := g.cfg.GetConfig()
-	wantEnable := cfg.General.SystemProxy
 	portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
 
-	if !wantEnable || g.st.GetPhase() != domain.PhaseRunning {
+	if !cfg.General.SystemProxy || g.st.GetPhase() != domain.PhaseRunning {
 		g.cleanupRegistryProxyLocked(portStr)
 		g.mu.Unlock()
-		return false
+		return
 	}
 
 	if !hasPort {
@@ -96,34 +97,93 @@ func (g *ProxyGuard) syncInternal() bool {
 		if g.onAlert != nil {
 			g.onAlert("系统代理已停用", errNoProxyPort.Error())
 		}
-		return false
+		return
 	}
 
 	if err := sys.EnableSystemProxy(portStr); err != nil {
 		g.mu.Unlock()
 		slog.Error("同步系统代理失败", "err", err)
-		return false
+		return
 	}
 
 	g.lastAppliedPort = portStr
 	g.mu.Unlock()
-	return true
 }
 
-func (g *ProxyGuard) cleanupRegistryProxyLocked(currentPortStr string) {
-	targetPort := g.lastAppliedPort
-	if targetPort == "" {
-		targetPort = currentPortStr
-	}
+func (g *ProxyGuard) SafeShutdownCleanup() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 
-	if targetPort == "" {
+	portStr, _ := g.cfg.GetConfig().EffectiveSystemProxyPortStr()
+	g.cleanupRegistryProxyLocked(portStr)
+}
+
+func (g *ProxyGuard) HandleStatusChange(ctx context.Context, _ sys.ProxyStatus) {
+	if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
 		return
 	}
+	if !g.reconciling.CompareAndSwap(false, true) {
+		return
+	}
+	go g.reconcileExternalChange(ctx)
+}
 
-	if err := sys.DisableSystemProxy(targetPort); err != nil {
-		slog.Error("注销系统代理失败", "port", targetPort, "err", err)
-	} else {
-		g.lastAppliedPort = ""
+func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
+	defer g.reconciling.Store(false)
+
+	timer := time.NewTimer(proxyChangeDebounce)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+
+	var alertTitle, alertMsg string
+	var notifyState bool
+
+	g.mu.Lock()
+	if !g.st.IsExiting() && g.st.GetPhase() == domain.PhaseRunning {
+		cfg := g.cfg.GetConfig()
+		if cfg.General.SystemProxy {
+			portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
+			if !hasPort {
+				g.disableInternalLocked()
+				notifyState = true
+			} else if cur, err := sys.GetSystemProxy(); err == nil {
+				expectedServer := domain.LocalhostIP + ":" + portStr
+				switch {
+				case cur.Enabled && strings.TrimSpace(cur.Server) != "":
+					if !cur.Matches(expectedServer) {
+						slog.Warn("系统代理被外部接管", "server", cur.Server, "expected", expectedServer)
+						g.disableInternalLocked()
+						alertTitle, alertMsg = "系统代理已变更", "设置被其他程序修改，已停止接管"
+					}
+				case g.lastAutoHeal.IsZero() || time.Since(g.lastAutoHeal) >= proxyHealCooldown:
+					if err := sys.EnableSystemProxy(portStr); err == nil {
+						g.lastAppliedPort = portStr
+						g.lastAutoHeal = time.Now()
+						slog.Info("系统代理已自动恢复")
+					} else {
+						slog.Error("自动恢复系统代理失败", "err", err)
+						g.disableInternalLocked()
+						notifyState = true
+					}
+				default:
+					slog.Info("系统代理已被外部关闭，同步状态")
+					g.disableInternalLocked()
+					notifyState = true
+				}
+			}
+		}
+	}
+	g.mu.Unlock()
+
+	if alertTitle != "" && g.onAlert != nil {
+		g.onAlert(alertTitle, alertMsg)
+	} else if notifyState && g.onStateChange != nil {
+		g.onStateChange()
 	}
 }
 
@@ -131,7 +191,6 @@ func (g *ProxyGuard) disableInternal() {
 	if g.st.IsExiting() {
 		return
 	}
-
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.disableInternalLocked()
@@ -145,80 +204,23 @@ func (g *ProxyGuard) disableInternalLocked() {
 		})
 	}
 
+	g.lastAutoHeal = time.Time{}
 	portStr, _ := cfg.EffectiveSystemProxyPortStr()
 	g.cleanupRegistryProxyLocked(portStr)
 }
 
-func (g *ProxyGuard) SafeShutdownCleanup() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	portStr, _ := g.cfg.GetConfig().EffectiveSystemProxyPortStr()
-	g.cleanupRegistryProxyLocked(portStr)
-}
-
-func (g *ProxyGuard) HandleStatusChange(ctx context.Context, status sys.ProxyStatus) {
-	if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning {
-		return
+func (g *ProxyGuard) cleanupRegistryProxyLocked(currentPortStr string) {
+	targetPort := g.lastAppliedPort
+	if targetPort == "" {
+		targetPort = currentPortStr
 	}
-	cfg := g.cfg.GetConfig()
-	if !cfg.General.SystemProxy {
+	if targetPort == "" {
 		return
 	}
 
-	expectedPort, ok := cfg.EffectiveSystemProxyPortStr()
-	if !ok {
-		g.disableInternal()
-		return
-	}
-
-	expectedServer := domain.LocalhostIP + ":" + expectedPort
-
-	if status.Enabled {
-		if status.Server != "" && !status.Matches(expectedServer) {
-			slog.Warn("系统代理被外部接管", "server", status.Server, "expected", expectedServer)
-			g.disableInternal()
-			if g.onAlert != nil {
-				g.onAlert("系统代理已变更", "设置被其他程序修改，已停止接管")
-			}
-		}
-		return
-	}
-
-	if !g.checkingDisable.CompareAndSwap(false, true) {
-		return
-	}
-	go g.reconcileExternalDisable(ctx, expectedServer)
-}
-
-func (g *ProxyGuard) isStateExpected(expectedServer string) bool {
-	cur, err := sys.GetSystemProxy()
-	return err == nil && cur.Enabled && cur.Matches(expectedServer)
-}
-
-func (g *ProxyGuard) reconcileExternalDisable(ctx context.Context, expectedServer string) {
-	defer g.checkingDisable.Store(false)
-
-	timer := time.NewTimer(proxyDisableDebounce)
-	defer timer.Stop()
-
-	select {
-	case <-ctx.Done():
-		return
-	case <-timer.C:
-	}
-
-	if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
-		return
-	}
-
-	if g.isStateExpected(expectedServer) {
-		return
-	}
-
-	slog.Info("系统代理已被外部关闭，同步状态")
-	g.disableInternal()
-	if g.onStateChange != nil {
-		g.onStateChange()
+	if err := sys.DisableSystemProxy(targetPort); err != nil {
+		slog.Error("注销系统代理失败", "port", targetPort, "err", err)
+	} else {
+		g.lastAppliedPort = ""
 	}
 }
