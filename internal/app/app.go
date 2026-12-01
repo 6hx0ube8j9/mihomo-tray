@@ -73,9 +73,8 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	st.SetSystemTheme(domain.ThemeFromBool(isDark))
 
 	app.Presenter = NewPresenter(cm, st, app.UIStateNotifyCh)
-	app.ProxyGuard = NewProxyGuard(cm, st, func(title, msg string) {
-		app.showNotice(title, msg)
-		app.Presenter.PushUIState()
+	app.ProxyGuard = NewProxyGuard(cm, st, func(msg string) {
+		app.showNotice("系统代理", msg)
 	}, app.Presenter.PushUIState)
 
 	app.KernelDeployer = NewKernelDeployer(cm, st, kernel, api)
