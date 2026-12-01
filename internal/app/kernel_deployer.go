@@ -63,7 +63,6 @@ func (d *KernelDeployer) ReloadConfig(ctx context.Context) error {
 }
 
 func (d *KernelDeployer) RestartKernel(ctx context.Context) error {
-	slog.Info("正在重启内核")
 	activePath := d.cfg.GetActivePath()
 	prep, err := d.prepareYAML(activePath)
 	if err != nil {
@@ -79,6 +78,7 @@ func (d *KernelDeployer) RestartKernel(ctx context.Context) error {
 	if err := d.commitRuntimeYAML(prep); err != nil {
 		return err
 	}
+	slog.Info("重启内核")
 	d.restartProcess(ctx)
 	return nil
 }
@@ -118,7 +118,7 @@ func (d *KernelDeployer) apply(ctx context.Context, targetRelPath, actionDesc st
 			return reloadErr
 		}
 
-		slog.Warn("热重载通信异常，校验后回退重启内核", "action", actionDesc, "path", targetRelPath, "err", reloadErr)
+		slog.Warn("重载配置失败，回退重启内核", "action", actionDesc, "path", targetRelPath, "err", reloadErr)
 	}
 
 	if targetRelPath != "" {
