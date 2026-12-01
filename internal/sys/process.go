@@ -104,13 +104,13 @@ func assignProcessToJob(hJob windows.Handle, pid int) {
 	}
 	hp, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
 	if err != nil {
-		slog.Warn("获取进程句柄失败", "pid", pid, "err", err)
+		slog.Debug("获取进程句柄失败", "pid", pid, "err", err)
 		return
 	}
 	defer windows.CloseHandle(hp)
 
 	if err := windows.AssignProcessToJobObject(hJob, hp); err != nil {
-		slog.Warn("进程绑定 Job Object 失败", "pid", pid, "err", err)
+		slog.Debug("进程绑定 Job Object 失败", "pid", pid, "err", err)
 	}
 }
 
