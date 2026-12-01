@@ -92,6 +92,14 @@ type ProfileItem struct {
 	Remote *RemoteMeta `json:"remote,omitempty"`
 }
 
+func (p ProfileItem) Clone() ProfileItem {
+	if p.Remote != nil {
+		r := *p.Remote
+		p.Remote = &r
+	}
+	return p
+}
+
 type FetchResult struct {
 	TempPath           string
 	Upload             int64
@@ -109,19 +117,19 @@ func DefaultTrayConfig() TrayConfig {
 			RemoteWebUI:          DefaultRemoteWebUI,
 			RemoteWebUIURL:       DefaultRemoteWebUIURL,
 			CustomBrowserEnabled: DefaultCustomBrowserEnabled,
-			AppLogLevel:         DefaultAppLogLevel,
+			AppLogLevel:          DefaultAppLogLevel,
 			SystemProxy:          DefaultSystemProxy,
 		},
 		Config: KernelConfig{
-			MixedPort:              DefaultMixedPort,
-			Port:                   DefaultPort,
-			SocksPort:              DefaultSocksPort,
-			Mode:                   DefaultMode,
-			LogLevel:               DefaultLogLevel,
-			AllowLan:               DefaultAllowLan,
-			UnifiedDelay:           DefaultUnifiedDelay,
-			GeoAutoUpdate:          DefaultGeoAutoUpdate,
-			GeoUpdateInterval:      DefaultGeoUpdateInterval,
+			MixedPort:         DefaultMixedPort,
+			Port:              DefaultPort,
+			SocksPort:         DefaultSocksPort,
+			Mode:              DefaultMode,
+			LogLevel:          DefaultLogLevel,
+			AllowLan:          DefaultAllowLan,
+			UnifiedDelay:      DefaultUnifiedDelay,
+			GeoAutoUpdate:     DefaultGeoAutoUpdate,
+			GeoUpdateInterval: DefaultGeoUpdateInterval,
 			GeoXURL: GeoXURLConfig{
 				MMDB:    DefaultGeoXURLMMDB,
 				ASN:     DefaultGeoXURLASN,
@@ -151,6 +159,9 @@ func (c TrayConfig) Clone() TrayConfig {
 	out := c
 	out.Config.ExternalControllerCors.AllowOrigins = slices.Clone(c.Config.ExternalControllerCors.AllowOrigins)
 	out.Profiles.Items = slices.Clone(c.Profiles.Items)
+	for i := range out.Profiles.Items {
+		out.Profiles.Items[i] = out.Profiles.Items[i].Clone()
+	}
 	return out
 }
 
@@ -220,6 +231,7 @@ func (p ProfileItem) FormatLastUpdateText() string {
 	if diff < time.Minute {
 		return "刚刚"
 	}
+
 	if days := int(diff / (24 * time.Hour)); days >= 1 {
 		return fmt.Sprintf("%d 天前", days)
 	}
