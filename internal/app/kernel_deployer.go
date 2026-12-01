@@ -139,11 +139,10 @@ func (d *KernelDeployer) apply(ctx context.Context, targetRelPath, actionDesc st
 }
 
 func logProfileApplied(actionDesc, path string) {
-	if path != "" {
-		slog.Info("配置应用成功", "action", actionDesc, "path", path)
+	if path == "" {
 		return
 	}
-	slog.Info("配置应用成功", "action", actionDesc)
+	slog.Info("配置应用成功", "action", actionDesc, "path", path)
 }
 
 func (d *KernelDeployer) restartProcess(ctx context.Context) {
