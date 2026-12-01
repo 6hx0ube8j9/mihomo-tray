@@ -17,7 +17,7 @@ import (
 )
 
 // debugLogFullURL controls whether to emit DEBUG logs with full unredacted subscription URLs.
-// Requires tray_log_level="debug" to take effect.
+// Requires app_log_level="debug" to take effect.
 const debugLogFullURL = false
 
 const (
