@@ -44,6 +44,7 @@ type TrayIconController struct {
 	lastStateId    int
 	icons          map[int]*walk.Icon
 	cachedTrayHwnd win.HWND
+	iconSetWarned  bool
 
 	engine     *Engine
 	stopCh     chan struct{}
@@ -120,14 +121,18 @@ func (c *TrayIconController) setStateLocked(stateId int) {
 		return
 	}
 
-	if err := c.ni.SetIcon(ico); err != nil {
-		slog.Warn("更新托盘图标失败", "err", err)
+    if err := c.ni.SetIcon(ico); err != nil {
+		if !c.iconSetWarned {
+			slog.Warn("更新托盘图标失败", "err", err)
+			c.iconSetWarned = true
+		}
 		if sizeChanged {
 			ico.Dispose()
 			c.icons = oldIcons
 		}
 		return
 	}
+	c.iconSetWarned = false
 
 	if !c.ni.Visible() {
 		_ = c.ni.SetVisible(true)
