@@ -154,7 +154,6 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 		return valErr
 	}
 
-	slog.Info("活跃配置文件丢失，尝试远程拉取恢复", "path", activePath)
 	fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
