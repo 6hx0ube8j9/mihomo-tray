@@ -118,7 +118,7 @@ func (m *Manager) FetchRemoteProfile(ctx context.Context, targetRelPath, subURL,
 				return nil, proxyErr
 			}
 
-			slog.Warn("代理拉取失败，尝试直连", "path", targetRelPath, "err", proxyErr)
+			slog.Debug("代理拉取失败，尝试直连", "path", targetRelPath, "err", proxyErr)
 
 			directRes, directErr := m.fetchWithOptions(ctx, subURL, fetchOptions{
 				profilePath: targetRelPath,
@@ -175,13 +175,11 @@ func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetc
 
 	var resp *http.Response
 	var reqErr error
-	attempts := 0
 
 	for i := 0; i < opts.maxAttempts; i++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		attempts = i + 1
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
 		if err != nil {
@@ -226,11 +224,7 @@ func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetc
 	}
 
 	if reqErr != nil {
-		cleanErr := unwrapNetError(reqErr)
-		if attempts > 1 {
-			return nil, fmt.Errorf("请求订阅失败 (尝试%d次): %w", attempts, cleanErr)
-		}
-		return nil, cleanErr
+		return nil, unwrapNetError(reqErr)
 	}
 	defer resp.Body.Close()
 
