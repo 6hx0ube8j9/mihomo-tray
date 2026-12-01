@@ -73,8 +73,8 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	st.SetSystemTheme(domain.ThemeFromBool(isDark))
 
 	app.Presenter = NewPresenter(cm, st, app.UIStateNotifyCh)
-	app.ProxyGuard = NewProxyGuard(cm, st, func(msg string) {
-		app.showNotice("系统代理", msg)
+	app.ProxyGuard = NewProxyGuard(cm, st, func() {
+		app.showNotice("系统代理已变更", "设置被其他程序修改，已停止接管")
 	}, app.Presenter.PushUIState)
 
 	app.KernelDeployer = NewKernelDeployer(cm, st, kernel, api)
