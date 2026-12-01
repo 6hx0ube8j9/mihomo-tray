@@ -105,7 +105,7 @@ func (m *Manager) ReloadFromDisk() error {
 
 	newCfg := newDefaultConfigForDecode()
 	if err := json.Unmarshal(content, &newCfg); err != nil {
-		return fmt.Errorf("%w: %v", ErrAppConfigInvalid, err)
+		return fmt.Errorf("%w: %w", ErrAppConfigInvalid, err)
 	}
 
 	isTainted := applyDefaults(&newCfg)
