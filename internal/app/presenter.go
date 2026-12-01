@@ -60,23 +60,24 @@ func (p *Presenter) calculateUIStateLocked() domain.UIState {
 	profiles := cfg.Profiles.Items
 	s.ProfileItems = make([]domain.UIProfileItem, 0, len(profiles))
 	for _, prof := range profiles {
-		syncStatus := syncStatuses[prof.Path]
+		isRemote := prof.IsRemote()
 		item := domain.UIProfileItem{
-			Name:       domain.TruncateMiddle(prof.Name),
-			Path:       prof.Path,
-			IsActive:   prof.Path == displayActive && displayActive != "",
-			IsPending:  pendingPath != "" && prof.Path == pendingPath,
-			IsRemote:   prof.IsRemote(),
-			IsUpdating: syncStatus == state.ProfileSyncUpdating,
-			AutoUpdate: prof.IsAutoUpdateEnabled(),
-			Interval:   prof.Interval,
+			Name:      domain.TruncateMiddle(prof.Name),
+			Path:      prof.Path,
+			IsActive:  prof.Path == displayActive && displayActive != "",
+			IsPending: pendingPath != "" && prof.Path == pendingPath,
+			IsRemote:  isRemote,
 		}
 
-		if item.IsRemote {
+		if isRemote {
+			item.IsUpdating = syncStatuses[prof.Path] == state.ProfileSyncUpdating
+			item.AutoUpdate = prof.IsAutoUpdateEnabled()
+			item.Interval = prof.Remote.Interval
+
 			switch {
 			case item.IsUpdating:
 				item.LastUpdate = "更新中..."
-			case prof.UpdateFailed:
+			case prof.Remote.UpdateFailed:
 				item.LastUpdate = "更新失败"
 			default:
 				item.LastUpdate = prof.FormatLastUpdateText()
