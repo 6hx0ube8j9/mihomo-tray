@@ -167,7 +167,7 @@ func ParseLevel(s string) slog.Level {
 	case s == "silent":
 		return slog.Level(100)
 	default:
-		return slog.LevelInfo
+		return slog.LevelError
 	}
 }
 
