@@ -56,20 +56,20 @@ func applyGeneralDefaults(gen *domain.GeneralConfig, isTainted *bool) {
 }
 
 func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
-	sanitizePort(&kcfg.MixedPort, domain.DefaultMixedPort, isTainted)
-	sanitizePort(&kcfg.Port, domain.DefaultPort, isTainted)
-	sanitizePort(&kcfg.SocksPort, domain.DefaultSocksPort, isTainted)
+	sanitizePort(&kcfg.MixedPort, "mixed-port", domain.DefaultMixedPort, isTainted)
+	sanitizePort(&kcfg.Port, "port", domain.DefaultPort, isTainted)
+	sanitizePort(&kcfg.SocksPort, "socks-port", domain.DefaultSocksPort, isTainted)
 
 	if kcfg.GeoUpdateInterval <= 0 {
-		slog.Warn("Geo 更新间隔非法，已恢复默认", "invalid", kcfg.GeoUpdateInterval, "default", domain.DefaultGeoUpdateInterval)
+		slog.Warn("配置项非法，已恢复默认", "field", "geo-update-interval", "value", kcfg.GeoUpdateInterval, "default", domain.DefaultGeoUpdateInterval)
 		kcfg.GeoUpdateInterval = domain.DefaultGeoUpdateInterval
 		*isTainted = true
 	}
 
-	sanitizeGeoURL(&kcfg.GeoXURL.MMDB, domain.DefaultGeoXURLMMDB, isTainted)
-	sanitizeGeoURL(&kcfg.GeoXURL.ASN, domain.DefaultGeoXURLASN, isTainted)
-	sanitizeGeoURL(&kcfg.GeoXURL.GeoIP, domain.DefaultGeoXURLGeoIP, isTainted)
-	sanitizeGeoURL(&kcfg.GeoXURL.GeoSite, domain.DefaultGeoXURLGeoSite, isTainted)
+	sanitizeGeoURL(&kcfg.GeoXURL.MMDB, "geox-url.mmdb", domain.DefaultGeoXURLMMDB, isTainted)
+	sanitizeGeoURL(&kcfg.GeoXURL.ASN, "geox-url.asn", domain.DefaultGeoXURLASN, isTainted)
+	sanitizeGeoURL(&kcfg.GeoXURL.GeoIP, "geox-url.geoip", domain.DefaultGeoXURLGeoIP, isTainted)
+	sanitizeGeoURL(&kcfg.GeoXURL.GeoSite, "geox-url.geosite", domain.DefaultGeoXURLGeoSite, isTainted)
 
 	if normalizedMode, ok := normalizeMode(kcfg.Mode); ok {
 		if kcfg.Mode != normalizedMode {
@@ -92,9 +92,10 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 	}
 
 	trimmedCtrl := strings.TrimSpace(kcfg.ExternalController)
+	
 	if !netutil.IsValidHostPort(trimmedCtrl) {
 		if trimmedCtrl != "" {
-			slog.Warn("控制面板监听地址非法，已恢复默认", "invalid", trimmedCtrl)
+			slog.Warn("配置项非法，已恢复默认", "field", "external-controller", "value", trimmedCtrl, "default", domain.DefaultExternalController)
 		}
 		kcfg.ExternalController = domain.DefaultExternalController
 		*isTainted = true
@@ -122,11 +123,11 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 		if !domain.IsValidSecret(trimmedSecret) {
 			kcfg.Secret = random.String(domain.DefaultSecretLength)
 			*isTainted = true
-			slog.Warn("接口访问密码包含非法字符，已自动重新生成")
+			slog.Warn("接口密码包含非法字符，已重新生成")
 		} else if netutil.IsPublicAddress(kcfg.ExternalController) && trimmedSecret == "" {
 			kcfg.Secret = random.String(domain.DefaultSecretLength)
 			*isTainted = true
-			slog.Warn("外网监听未设置密码，已自动生成随机密码")
+			slog.Warn("外网监听未设置密码，已自动生成")
 		} else if trimmedSecret != kcfg.Secret {
 			kcfg.Secret = trimmedSecret
 			*isTainted = true
@@ -203,19 +204,19 @@ func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 	}
 }
 
-func sanitizePort(port *int, defPort int, tainted *bool) {
+func sanitizePort(port *int, field string, defPort int, tainted *bool) {
 	if !netutil.IsValidPort(*port) {
-		slog.Warn("端口配置非法，已恢复默认", "invalid", *port, "default", defPort)
+		slog.Warn("配置项非法，已恢复默认", "field", field, "value", *port, "default", defPort)
 		*port = defPort
 		*tainted = true
 	}
 }
 
-func sanitizeGeoURL(val *string, def string, tainted *bool) {
+func sanitizeGeoURL(val *string, field, def string, tainted *bool) {
 	trimmed := strings.TrimSpace(*val)
 	if trimmed == "" || !netutil.IsValidHTTPURL(trimmed) {
 		if trimmed != "" {
-			slog.Warn("GeoX 下载地址非法，已恢复默认", "invalid", trimmed)
+			slog.Warn("配置项非法，已恢复默认", "field", field, "value", trimmed)
 		}
 		*val = def
 		*tainted = true
