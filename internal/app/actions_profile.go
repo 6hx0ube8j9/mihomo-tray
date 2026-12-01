@@ -110,13 +110,18 @@ func (a *Application) handleEditProfileInfo(ctx context.Context, cmd domain.UICo
 			return
 		}
 		isRemote := profile.IsRemote()
-		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), "编辑配置", domain.ProfileInfo{
-			Name:       profile.Name,
-			URL:        profile.URL,
-			IsRemote:   isRemote,
-			AutoUpdate: profile.AutoUpdate,
-			Interval:   profile.Interval,
-		})
+		info := domain.ProfileInfo{
+			Name:     profile.Name,
+			IsRemote: isRemote,
+			Interval: domain.DefaultUpdateInterval,
+		}
+		if isRemote {
+			info.URL = profile.Remote.URL
+			info.AutoUpdate = profile.Remote.AutoUpdate
+			info.Interval = profile.Remote.Interval
+		}
+
+		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), "编辑配置", info)
 		if !ok {
 			return
 		}
