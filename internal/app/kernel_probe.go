@@ -140,7 +140,7 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	}
 
 	if resp.Mode != "" && resp.Mode != cfg.Config.Mode {
-		slog.Info("内核路由模式更新", "from", cfg.Config.Mode, "to", resp.Mode)
+		slog.Debug("内核路由模式更新", "from", cfg.Config.Mode, "to", resp.Mode)
 		m := resp.Mode
 		res.Diff.Mode = &m
 		res.Changed = true
@@ -159,7 +159,7 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	}
 
 	if resp.AllowLan != cfg.Config.AllowLan {
-		slog.Info("内核局域网代理更新", "from", cfg.Config.AllowLan, "to", resp.AllowLan)
+		slog.Debug("内核局域网代理更新", "from", cfg.Config.AllowLan, "to", resp.AllowLan)
 		a := resp.AllowLan
 		res.Diff.AllowLan = &a
 		res.Changed = true
