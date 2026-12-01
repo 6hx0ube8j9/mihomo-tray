@@ -16,7 +16,7 @@ import (
 
 const (
 	proxyChangeDebounce = 500 * time.Millisecond
-	proxyHealCooldown   = 10 * time.Second
+	proxyHealCooldown   = 15 * time.Second
 )
 
 type ProxyGuard struct {
