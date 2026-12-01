@@ -145,8 +145,10 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 	var stateChanged bool
 
 	g.mu.Lock()
-	if !g.st.IsExiting() && g.st.GetPhase() == domain.PhaseRunning && g.cfg.GetConfig().General.SystemProxy {
-		portStr, hasPort := g.cfg.GetConfig().EffectiveSystemProxyPortStr()
+	if !g.st.IsExiting() && g.st.GetPhase() == domain.PhaseRunning {
+		cfg := g.cfg.GetConfig()
+		if cfg.General.SystemProxy {
+			portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
 		if !hasPort {
 			g.disableInternalLocked()
 			stateChanged = true
@@ -155,7 +157,7 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 			switch {
 			case cur.Enabled && strings.TrimSpace(cur.Server) != "":
 				if !cur.Matches(expectedServer) {
-					slog.Warn("系统代理被已变更", "server", cur.Server)
+					slog.Warn("系统代理已变更", "server", cur.Server)
 					g.disableInternalLocked()
 					alertMsg = "系统代理被其他程序修改，已停止接管"
 					stateChanged = true
