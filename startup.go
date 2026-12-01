@@ -117,11 +117,11 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 		if !isAdmin {
 			return false, true
 		}
-		slog.Info("注册自启动计划任务")
 		if err := sys.ToggleAutoStart(domain.AppTaskName, exePath, baseDir, true); err != nil {
-			slog.Error("注册自启动计划任务失败", "err", err)
+			slog.Error("注册开机自启任务失败", "err", err)
 			return false, false
 		}
+		slog.Info("已注册开机自启任务")
 		return true, false
 	}
 
@@ -134,7 +134,7 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 		}
 		if !isAdmin {
 			if canWrite {
-				slog.Info("同步已有自启动任务状态为开启")
+				slog.Info("已同步开机自启状态", "enabled", true)
 				cfgMgr.Update(func(c *domain.TrayConfig) {
 					c.General.Autostart = true
 				})
@@ -142,11 +142,11 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 			return true, false
 		}
 
-		slog.Info("删除已关闭的自启动计划任务")
 		if err := sys.ToggleAutoStart(domain.AppTaskName, exePath, baseDir, false); err != nil {
-			slog.Error("删除自启动计划任务失败", "err", err)
+			slog.Error("删除开机自启任务失败", "err", err)
 			return true, false
 		}
+		slog.Info("已删除开机自启任务")
 		return false, false
 	}
 
@@ -155,11 +155,11 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 	}
 
 	if isAdmin {
-		slog.Info("更新自启动计划任务路径", "path", exePath)
 		if err := sys.ToggleAutoStart(domain.AppTaskName, exePath, baseDir, true); err != nil {
-			slog.Error("更新自启动计划任务失败", "err", err)
+			slog.Error("更新开机自启任务失败", "path", exePath, "err", err)
 			return false, false
 		}
+		slog.Info("已更新开机自启任务", "path", exePath)
 		return true, false
 	}
 
@@ -168,7 +168,7 @@ func inspectAndSyncAutostart(cfgMgr *config.Manager, exePath, baseDir string, is
 	}
 
 	if canWrite {
-		slog.Warn("自启动任务已被其他路径占用，关闭当前自启", "old", oldPath)
+		slog.Warn("开机自启任务指向其他路径，已关闭当前自启", "path", oldPath)
 		cfgMgr.Update(func(c *domain.TrayConfig) {
 			c.General.Autostart = false
 		})
@@ -198,19 +198,19 @@ func handleElevation(
 	runAsAdmin := cfg.General.RunAsAdmin
 
 	if taskInSync && (cfgAutostart || runAsAdmin || isDirRestricted) {
-		slog.Info("通过计划任务执行静默提权")
+		slog.Info("尝试静默提权")
 
 		(*guardPtr).Close()
 		if err := sys.RunScheduledTask(domain.AppTaskName); err == nil {
 			exitProcess(0)
 			return
 		} else {
-			slog.Warn("静默提权失败，改用 UAC 弹窗", "err", err)
+			slog.Warn("静默提权失败，回退 UAC", "err", err)
 		}
 
 		reacquiredGuard, isOwner := sys.TryAcquireSingleInstance(domain.AppMutexName, domain.ShowUIEventName, 0)
 		if !isOwner {
-			slog.Warn("单实例锁已被接管，当前实例退出")
+			slog.Info("实例已被接管，退出当前进程")
 			exitProcess(0)
 			return
 		}
@@ -222,7 +222,7 @@ func handleElevation(
 	}
 
 	if isDirRestricted {
-		slog.Warn("程序目录无写入权限，请求管理员权限", "dir", baseDir, "err", dirErr)
+		slog.Warn("程序目录不可写，请求管理员权限", "path", baseDir, "err", dirErr)
 	} else {
 		slog.Info("请求管理员权限")
 	}
@@ -235,12 +235,12 @@ func handleElevation(
 
 	if sys.IsUserCancelled(err) {
 		if runAsAdmin || isDirRestricted {
-			slog.Warn("用户取消授权，程序退出")
+			slog.Info("用户取消授权，程序退出")
 			exitProcess(0)
 			return
 		}
 
-		slog.Warn("用户取消授权，继续普通权限运行并关闭自启")
+		slog.Info("用户取消授权，已关闭开机自启并继续运行")
 		cfgMgr.Update(func(c *domain.TrayConfig) {
 			c.General.Autostart = false
 		})
@@ -282,7 +282,7 @@ func setupWakeEventListener(ctx context.Context, guard *sys.SingleInstanceGuard,
 			},
 		}:
 		default:
-			slog.Warn("唤醒指令队列已满，放弃发送")
+			slog.Warn("唤醒指令队列已满，已忽略")
 			guard.AckWake()
 		}
 	})
