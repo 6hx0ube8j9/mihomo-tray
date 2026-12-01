@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"log/slog"
 	"sync"
 
@@ -153,7 +154,7 @@ func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func())
 				slog.Warn("刷新 Web 面板失败", "err", err)
 			}
 		case webUIPendingReopen:
-			if err := s.Open(forceSync, nil); err != nil {
+			if err := s.Open(forceSync, nil); err != nil && !s.st.IsExiting() && !errors.Is(err, errKernelNotReady) {
 				slog.Warn("恢复 Web 面板失败", "err", err)
 			}
 		}
