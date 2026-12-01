@@ -78,7 +78,7 @@ func (u *ProfileUpdater) Trigger(ctx context.Context) {
 					delete(u.failCounts, p.Path)
 					slog.Warn("自动更新订阅连续失败，已延迟重试", "path", p.Path, "cooldown", cooldown, "err", err)
 				} else {
-					slog.Warn("自动更新订阅失败", "path", p.Path, "err", err)
+					slog.Debug("自动更新订阅失败，等待重试", "path", p.Path, "attempt", u.failCounts[p.Path], "err", err)
 				}
 			}
 
