@@ -92,7 +92,6 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 	}
 
 	trimmedCtrl := strings.TrimSpace(kcfg.ExternalController)
-	
 	if !netutil.IsValidHostPort(trimmedCtrl) {
 		if trimmedCtrl != "" {
 			slog.Warn("配置项非法，已恢复默认", "field", "external-controller", "value", trimmedCtrl, "default", domain.DefaultExternalController)
@@ -123,7 +122,7 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 		if !domain.IsValidSecret(trimmedSecret) {
 			kcfg.Secret = random.String(domain.DefaultSecretLength)
 			*isTainted = true
-			slog.Warn("接口密码包含非法字符，已重新生成")
+			slog.Warn("访问密码非法，已重新生成")
 		} else if netutil.IsPublicAddress(kcfg.ExternalController) && trimmedSecret == "" {
 			kcfg.Secret = random.String(domain.DefaultSecretLength)
 			*isTainted = true
@@ -173,33 +172,31 @@ func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 		*tainted = true
 	}
 
-	sanitizeTrimmedString(&item.URL, tainted)
-
-	if item.URL == "" {
-		if item.AutoUpdate || item.Interval != 0 || item.LastUpdate != 0 ||
-			item.Upload != 0 || item.Download != 0 || item.Total != 0 || item.Expire != 0 {
-			item.AutoUpdate = false
-			item.Interval = 0
-			item.LastUpdate = 0
-			item.Upload = 0
-			item.Download = 0
-			item.Total = 0
-			item.Expire = 0
-			*tainted = true
-		}
+	if item.Remote == nil {
 		return
 	}
 
-	if item.Interval < 0 {
-		item.Interval = 0
+	trimmedURL := strings.TrimSpace(item.Remote.URL)
+	if trimmedURL == "" {
+		item.Remote = nil
 		*tainted = true
-	} else if item.Interval > domain.MaxUpdateInterval {
-		item.Interval = domain.MaxUpdateInterval
+		return
+	}
+	if trimmedURL != item.Remote.URL {
+		item.Remote.URL = trimmedURL
 		*tainted = true
 	}
 
-	if item.AutoUpdate && item.Interval == 0 {
-		item.AutoUpdate = false
+	if item.Remote.Interval < 0 {
+		item.Remote.Interval = 0
+		*tainted = true
+	} else if item.Remote.Interval > domain.MaxUpdateInterval {
+		item.Remote.Interval = domain.MaxUpdateInterval
+		*tainted = true
+	}
+
+	if item.Remote.AutoUpdate && item.Remote.Interval == 0 {
+		item.Remote.AutoUpdate = false
 		*tainted = true
 	}
 }
