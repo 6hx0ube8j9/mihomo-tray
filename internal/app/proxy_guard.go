@@ -22,7 +22,7 @@ const (
 type ProxyGuard struct {
 	cfg           *config.Manager
 	st            *state.RuntimeState
-	onAlert       func(title, msg string)
+	onAlert       func(msg string)
 	onStateChange func()
 
 	mu              sync.Mutex
@@ -31,7 +31,7 @@ type ProxyGuard struct {
 	reconciling     atomic.Bool
 }
 
-func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onAlert func(title, msg string), onStateChange func()) *ProxyGuard {
+func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onAlert func(msg string), onStateChange func()) *ProxyGuard {
 	return &ProxyGuard{
 		cfg:           cfg,
 		st:            st,
@@ -91,11 +91,11 @@ func (g *ProxyGuard) Sync() {
 	}
 
 	if !hasPort {
-		slog.Warn("系统代理已停用", "err", errNoProxyPort)
+		slog.Warn("系统代理端口无效，已停用")
 		g.disableInternalLocked()
 		g.mu.Unlock()
-		if g.onAlert != nil {
-			g.onAlert("系统代理已停用", errNoProxyPort.Error())
+		if g.onStateChange != nil {
+			g.onStateChange()
 		}
 		return
 	}
@@ -107,6 +107,7 @@ func (g *ProxyGuard) Sync() {
 	}
 
 	g.lastAppliedPort = portStr
+	g.lastAutoHeal = time.Time{}
 	g.mu.Unlock()
 }
 
@@ -140,50 +141,49 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 	case <-timer.C:
 	}
 
-	var alertTitle, alertMsg string
-	var notifyState bool
+	var alertMsg string
+	var stateChanged bool
 
 	g.mu.Lock()
-	if !g.st.IsExiting() && g.st.GetPhase() == domain.PhaseRunning {
-		cfg := g.cfg.GetConfig()
-		if cfg.General.SystemProxy {
-			portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
-			if !hasPort {
-				g.disableInternalLocked()
-				notifyState = true
-			} else if cur, err := sys.GetSystemProxy(); err == nil {
-				expectedServer := domain.LocalhostIP + ":" + portStr
-				switch {
-				case cur.Enabled && strings.TrimSpace(cur.Server) != "":
-					if !cur.Matches(expectedServer) {
-						slog.Warn("系统代理被外部接管", "server", cur.Server, "expected", expectedServer)
-						g.disableInternalLocked()
-						alertTitle, alertMsg = "系统代理已变更", "设置被其他程序修改，已停止接管"
-					}
-				case g.lastAutoHeal.IsZero() || time.Since(g.lastAutoHeal) >= proxyHealCooldown:
-					if err := sys.EnableSystemProxy(portStr); err == nil {
-						g.lastAppliedPort = portStr
-						g.lastAutoHeal = time.Now()
-						slog.Info("系统代理已自动恢复")
-					} else {
-						slog.Error("自动恢复系统代理失败", "err", err)
-						g.disableInternalLocked()
-						notifyState = true
-					}
-				default:
-					slog.Info("系统代理已被外部关闭，同步状态")
+	if !g.st.IsExiting() && g.st.GetPhase() == domain.PhaseRunning && g.cfg.GetConfig().General.SystemProxy {
+		portStr, hasPort := g.cfg.GetConfig().EffectiveSystemProxyPortStr()
+		if !hasPort {
+			g.disableInternalLocked()
+			stateChanged = true
+		} else if cur, err := sys.GetSystemProxy(); err == nil {
+			expectedServer := domain.LocalhostIP + ":" + portStr
+			switch {
+			case cur.Enabled && strings.TrimSpace(cur.Server) != "":
+				if !cur.Matches(expectedServer) {
+					slog.Warn("系统代理被已变更", "server", cur.Server)
 					g.disableInternalLocked()
-					notifyState = true
+					alertMsg = "系统代理被其他程序修改，已停止接管"
+					stateChanged = true
 				}
+			case g.lastAutoHeal.IsZero() || time.Since(g.lastAutoHeal) >= proxyHealCooldown:
+				if err := sys.EnableSystemProxy(portStr); err == nil {
+					g.lastAppliedPort = portStr
+					g.lastAutoHeal = time.Now()
+					slog.Info("已恢复系统代理")
+				} else {
+					slog.Error("恢复系统代理失败", "err", err)
+					g.disableInternalLocked()
+					stateChanged = true
+				}
+			default:
+				slog.Info("系统代理已被外部关闭")
+				g.disableInternalLocked()
+				stateChanged = true
 			}
 		}
 	}
 	g.mu.Unlock()
 
-	if alertTitle != "" && g.onAlert != nil {
-		g.onAlert(alertTitle, alertMsg)
-	} else if notifyState && g.onStateChange != nil {
+	if stateChanged && g.onStateChange != nil {
 		g.onStateChange()
+	}
+	if alertMsg != "" && g.onAlert != nil {
+		g.onAlert(alertMsg)
 	}
 }
 
@@ -219,7 +219,7 @@ func (g *ProxyGuard) cleanupRegistryProxyLocked(currentPortStr string) {
 	}
 
 	if err := sys.DisableSystemProxy(targetPort); err != nil {
-		slog.Error("注销系统代理失败", "port", targetPort, "err", err)
+		slog.Error("清理系统代理失败", "err", err)
 	} else {
 		g.lastAppliedPort = ""
 	}
