@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	ErrProfileUpdating = errors.New("订阅正在更新中，请稍候")
+	ErrProfileUpdating = errors.New("订阅正在更新，请稍候")
 	errProfileTooLarge = fmt.Errorf("文件大小超出限制 (%d MB)", domain.MaxProfileBytes/(1024*1024))
 )
 
@@ -189,7 +189,7 @@ func (h *ProfileHub) ImportLocal(sourcePath string) (targetRelPath string, err e
 func (h *ProfileHub) AddRemote(ctx context.Context, rawName, url string, autoUpdate bool, interval int) (targetRelPath string, err error) {
 	cleanURL := strings.TrimSpace(url)
 	if cleanURL == "" {
-		return "", errors.New("订阅链接为空")
+		return "", errProfileURLEmpty
 	}
 
 	safeName, targetRelPath, err := h.cfg.AllocateRemoteProfilePath(rawName)
@@ -233,7 +233,7 @@ func (h *ProfileHub) UpdateRemote(ctx context.Context, targetRelPath string) err
 		return config.ErrProfileNotFound
 	}
 	if !p.IsRemote() {
-		return errors.New("订阅链接为空")
+		return errProfileURLEmpty
 	}
 
 	h.setSyncStatus(targetRelPath, state.ProfileSyncUpdating)
@@ -323,7 +323,7 @@ dispatchLoop:
 func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL string, newAutoUpdate bool, newInterval int) (urlChanged bool, err error) {
 	cleanURL := strings.TrimSpace(newURL)
 	if cleanURL == "" {
-		return false, errors.New("订阅链接为空")
+		return false, errProfileURLEmpty
 	}
 
 	if !h.tryAcquireLock(oldPath) {
@@ -389,7 +389,7 @@ func (h *ProfileHub) Delete(targetPath string) (wasActive bool, err error) {
 func (h *ProfileHub) ValidateSource(sourcePath string) error {
 	absPath, err := filepath.Abs(strings.TrimSpace(sourcePath))
 	if err != nil {
-		return errors.New("源文件路径无效")
+		return err
 	}
 
 	fi, err := os.Stat(absPath)
