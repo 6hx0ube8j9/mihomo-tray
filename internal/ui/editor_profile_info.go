@@ -96,12 +96,12 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, title string,
 
 			if inputName == "" {
 				nameEdit.SetFocus()
-				RunErrorDialog(dlg, "输入错误", "配置名称不能为空")
+				RunErrorDialog(dlg, title, "配置名称不能为空")
 				return false
 			}
 			if isRemote && !netutil.IsValidHTTPURL(inputURL) {
 				urlEdit.SetFocus()
-				RunErrorDialog(dlg, "输入错误", "请输入有效的 HTTP/HTTPS 订阅链接")
+				RunErrorDialog(dlg, title, "请输入有效的 HTTP/HTTPS 订阅链接")
 				return false
 			}
 
