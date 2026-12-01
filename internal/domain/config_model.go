@@ -22,7 +22,7 @@ type GeneralConfig struct {
 	RemoteWebUIURL       string `json:"remote_webui_url"`
 	CustomBrowserEnabled bool   `json:"custom_browser_enabled"`
 	CustomBrowserPath    string `json:"custom_browser_path"`
-	TrayLogLevel         string `json:"tray_log_level"`
+	AppLogLevel          string `json:"app_log_level"`
 	SystemProxy          bool   `json:"system_proxy"`
 }
 
@@ -105,7 +105,7 @@ func DefaultTrayConfig() TrayConfig {
 			RemoteWebUI:          DefaultRemoteWebUI,
 			RemoteWebUIURL:       DefaultRemoteWebUIURL,
 			CustomBrowserEnabled: DefaultCustomBrowserEnabled,
-			TrayLogLevel:         DefaultTrayLogLevel,
+			AppLogLevel:         DefaultAppLogLevel,
 			SystemProxy:          DefaultSystemProxy,
 		},
 		Config: KernelConfig{
