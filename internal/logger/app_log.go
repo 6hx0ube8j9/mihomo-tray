@@ -16,7 +16,7 @@ import (
 
 const (
 	MaxAppLogSize = 1024 * 1024
-	sessionHeader = "[Startup]"
+	sessionHeader = "[Session]"
 )
 
 var GlobalLogLevel = new(slog.LevelVar)
@@ -34,20 +34,14 @@ func (w *sessionWriter) Write(p []byte) (n int, err error) {
 			return
 		}
 		fi, statErr := os.Stat(w.logPath)
-		isEmpty := statErr != nil || fi.Size() == 0
-
-		if !isEmpty && fi.Size() < MaxAppLogSize {
+		if statErr == nil && fi.Size() > 0 && fi.Size() < MaxAppLogSize {
 			_, _ = w.target.Write([]byte("\r\n" + sessionHeader + "\r\n"))
 		} else {
 			_, _ = w.target.Write([]byte(sessionHeader + "\r\n"))
 		}
 	})
 
-	n, err = w.target.Write(p)
-	if err == nil {
-		_ = w.target.Sync()
-	}
-	return n, err
+	return w.target.Write(p)
 }
 
 type customConsoleHandler struct {
@@ -75,7 +69,7 @@ func cleanString(s string) string {
 func (h *customConsoleHandler) Handle(_ context.Context, r slog.Record) error {
 	var buf bytes.Buffer
 
-	buf.WriteString(fmt.Sprintf("%s %-5s %s", r.Time.Format(domain.TimeFormatLog), r.Level.String(), cleanString(r.Message)))
+	fmt.Fprintf(&buf, "%s %-5s %s", r.Time.Format(domain.TimeFormatLog), r.Level.String(), cleanString(r.Message))
 
 	var prefix string
 	if len(h.groups) > 0 {
@@ -87,7 +81,7 @@ func (h *customConsoleHandler) Handle(_ context.Context, r slog.Record) error {
 		if a.Equal(slog.Attr{}) {
 			return
 		}
-		buf.WriteString(fmt.Sprintf(" %s%s=%s", prefix, a.Key, cleanString(fmt.Sprint(a.Value.Any()))))
+		fmt.Fprintf(&buf, " %s%s=%s", prefix, a.Key, cleanString(fmt.Sprint(a.Value.Any())))
 	}
 
 	for _, a := range h.attrs {
