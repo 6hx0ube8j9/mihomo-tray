@@ -71,14 +71,20 @@ var userVisibleErrors = []error{
 func shouldSkipErrorLog(err error) bool {
 	return errors.Is(err, errKernelNotReady) ||
 		errors.Is(err, errSystemBusy) ||
-		errors.Is(err, ErrProfileUpdating) ||
+		errors.Is(err, errTunDeviceBusy) ||
+		errors.Is(err, errNoProxyPort) ||
 		errors.Is(err, errInvalidPort) ||
 		errors.Is(err, errProfileURLEmpty) ||
 		errors.Is(err, errProfileTooLarge) ||
+		errors.Is(err, ErrProfileUpdating) ||
 		errors.Is(err, config.ErrProfileLimitExceeded) ||
 		errors.Is(err, config.ErrProfileNameConflict) ||
 		errors.Is(err, config.ErrProfilePathEmpty) ||
-		errors.Is(err, webui.ErrPanelBusy)
+		errors.Is(err, config.ErrRemoteHTML) ||
+		errors.Is(err, webui.ErrPanelBusy) ||
+		errors.Is(err, webui.ErrWebView2Unavailable) ||
+		errors.Is(err, webui.ErrInvalidBrowserPath) ||
+		errors.Is(err, webui.ErrBrowserNotFound)
 }
 
 func userFacingMessage(err error) string {
