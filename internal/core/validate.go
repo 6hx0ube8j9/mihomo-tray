@@ -99,7 +99,7 @@ func TestConfig(ctx context.Context, exePath, workDir string, yamlBytes []byte, 
 		if msg := summary.primaryError(); msg != "" {
 			return &ConfigError{Msg: msg}
 		}
-		return fmt.Errorf("exit status: %w", waitErr)
+		return waitErr
 	}
 
 	return nil
