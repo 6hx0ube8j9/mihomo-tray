@@ -101,7 +101,7 @@ func (e *Engine) hookShutdown() {
 		case wmEndSession:
 			if wParam != 0 {
 				shutdownOnce.Do(func() {
-					slog.Info("收到系统关机信号，执行清理")
+					slog.Info("收到系统关机信号")
 					if e.onShutdown != nil {
 						e.onShutdown()
 					}
@@ -251,7 +251,7 @@ func (e *Engine) sendCommand(cmd domain.UICommand) {
 	select {
 	case e.commandCh <- cmd:
 	default:
-		slog.Warn("指令队列已满，忽略操作", "action", cmd.Action)
+		slog.Warn("指令队列已满，已忽略", "action", cmd.Action)
 	}
 }
 
@@ -275,7 +275,7 @@ func (e *Engine) RunModalEditor(origin domain.ActionOrigin, key string, cfg Edit
 		return false
 	}
 	if e.modalMgr == nil {
-		slog.Warn("UI 未就绪，无法打开编辑器", "key", key)
+		slog.Debug("UI 未就绪，已跳过编辑器", "key", key)
 		return false
 	}
 
@@ -305,7 +305,7 @@ func (e *Engine) ShowError(origin domain.ActionOrigin, title, message string) {
 		return
 	}
 	if e.app == nil || e.modalMgr == nil {
-		slog.Warn("UI 未就绪，跳过提示框", "title", title)
+		slog.Debug("UI 未就绪，已跳过弹窗", "title", title)
 		return
 	}
 
