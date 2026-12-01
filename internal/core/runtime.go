@@ -16,7 +16,7 @@ func PrepareRuntimeYAML(cfg domain.TrayConfig, relPath string, baseDir string) (
 		sourcePath := filepath.Join(baseDir, filepath.FromSlash(relPath))
 		content, err := os.ReadFile(sourcePath)
 		if err != nil {
-			return nil, fmt.Errorf("read file: %w", err)
+			return nil, err
 		}
 		sourceBytes = content
 	}
