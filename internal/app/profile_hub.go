@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	ErrProfileUpdating = errors.New("订阅正在更新，请稍候")
+	ErrProfileUpdating = errors.New("订阅正在更新，请稍后")
 	errProfileTooLarge = fmt.Errorf("文件大小超出限制 (%d MB)", domain.MaxProfileBytes/(1024*1024))
 )
 
@@ -79,10 +79,11 @@ func (h *ProfileHub) markUpdateFailed(targetRelPath string) {
 	h.cfg.TryUpdate(func(cfg *domain.TrayConfig) bool {
 		for i := range cfg.Profiles.Items {
 			if cfg.Profiles.Items[i].Path == targetRelPath {
-				if cfg.Profiles.Items[i].UpdateFailed {
+				r := cfg.Profiles.Items[i].Remote
+				if r == nil || r.UpdateFailed {
 					return false
 				}
-				cfg.Profiles.Items[i].UpdateFailed = true
+				r.UpdateFailed = true
 				return true
 			}
 		}
@@ -94,10 +95,11 @@ func (h *ProfileHub) DeferNextUpdate(targetRelPath string, nextUnix int64) {
 	updated := h.cfg.TryUpdate(func(cfg *domain.TrayConfig) bool {
 		for i := range cfg.Profiles.Items {
 			if cfg.Profiles.Items[i].Path == targetRelPath {
-				if !cfg.Profiles.Items[i].UpdateFailed {
+				r := cfg.Profiles.Items[i].Remote
+				if r == nil || !r.UpdateFailed {
 					return false
 				}
-				cfg.Profiles.Items[i].NextUpdate = nextUnix
+				r.NextUpdate = nextUnix
 				return true
 			}
 		}
@@ -153,11 +155,12 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 	if !ok || !p.IsRemote() {
 		return valErr
 	}
+	p = p.Clone()
 
 	fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	usedDirect, err := h.fetchAndCommit(fCtx, activePath, p.URL, &p, true, false)
+	usedDirect, err := h.fetchAndCommit(fCtx, activePath, p.Remote.URL, &p, true, false)
 	if err != nil {
 		return fmt.Errorf("远程拉取恢复失败: %w", err)
 	}
@@ -204,14 +207,16 @@ func (h *ProfileHub) AddRemote(ctx context.Context, rawName, url string, autoUpd
 	autoUpdate, interval = normalizeAutoUpdate(autoUpdate, interval)
 
 	newItem := domain.ProfileItem{
-		Name:       safeName,
-		Path:       targetRelPath,
-		URL:        cleanURL,
-		AutoUpdate: autoUpdate,
-		Interval:   interval,
+		Name: safeName,
+		Path: targetRelPath,
+		Remote: &domain.RemoteMeta{
+			URL:        cleanURL,
+			AutoUpdate: autoUpdate,
+			Interval:   interval,
+		},
 	}
 
-	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, newItem.URL, &newItem, false, false)
+	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, cleanURL, &newItem, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -234,11 +239,12 @@ func (h *ProfileHub) UpdateRemote(ctx context.Context, targetRelPath string) err
 	if !p.IsRemote() {
 		return errProfileURLEmpty
 	}
+	p = p.Clone()
 
 	h.setSyncStatus(targetRelPath, state.ProfileSyncUpdating)
 	defer h.setSyncStatus(targetRelPath, state.ProfileSyncIdle)
 
-	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, p.URL, &p, true, true)
+	usedDirect, err := h.fetchAndCommit(ctx, targetRelPath, p.Remote.URL, &p, true, true)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && ctx.Err() == nil &&
 			!errors.Is(err, config.ErrProfileNotFound) &&
@@ -334,20 +340,24 @@ func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL st
 	if !ok {
 		return false, config.ErrProfileNotFound
 	}
+	if !p.IsRemote() {
+		return false, errProfileURLEmpty
+	}
+	p = p.Clone()
 
 	newAutoUpdate, newInterval = normalizeAutoUpdate(newAutoUpdate, newInterval)
 
-	if newName == p.Name && cleanURL == p.URL && newAutoUpdate == p.AutoUpdate && newInterval == p.Interval {
+	if newName == p.Name && cleanURL == p.Remote.URL && newAutoUpdate == p.Remote.AutoUpdate && newInterval == p.Remote.Interval {
 		return false, nil
 	}
 
-	urlChanged = (cleanURL != p.URL)
-	scheduleChanged := (newAutoUpdate != p.AutoUpdate || newInterval != p.Interval)
+	urlChanged = (cleanURL != p.Remote.URL)
+	scheduleChanged := (newAutoUpdate != p.Remote.AutoUpdate || newInterval != p.Remote.Interval)
 
 	p.Name = newName
-	p.URL = cleanURL
-	p.AutoUpdate = newAutoUpdate
-	p.Interval = newInterval
+	p.Remote.URL = cleanURL
+	p.Remote.AutoUpdate = newAutoUpdate
+	p.Remote.Interval = newInterval
 
 	if urlChanged {
 		h.setSyncStatus(p.Path, state.ProfileSyncUpdating)
@@ -362,7 +372,7 @@ func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL st
 	}
 
 	if scheduleChanged {
-		p.NextUpdate = 0
+		p.Remote.NextUpdate = 0
 	}
 	h.cfg.UpsertProfile(p)
 	return false, nil
@@ -408,6 +418,10 @@ func (h *ProfileHub) ValidateSource(sourcePath string) error {
 }
 
 func (h *ProfileHub) fetchAndCommit(ctx context.Context, targetRelPath, url string, item *domain.ProfileItem, requireExists, precheckActive bool) (bool, error) {
+	if item.Remote == nil {
+		return false, errProfileURLEmpty
+	}
+
 	res, err := h.cfg.FetchRemoteProfile(ctx, targetRelPath, url, h.getActiveProxyPort())
 	if err != nil {
 		return false, err
@@ -433,13 +447,13 @@ func (h *ProfileHub) fetchAndCommit(ctx context.Context, targetRelPath, url stri
 		}
 	}
 
-	item.Upload = res.Upload
-	item.Download = res.Download
-	item.Total = res.Total
-	item.Expire = res.Expire
-	item.LastUpdate = time.Now().Unix()
-	item.UpdateFailed = false
-	item.NextUpdate = 0
+	item.Remote.Upload = res.Upload
+	item.Remote.Download = res.Download
+	item.Remote.Total = res.Total
+	item.Remote.Expire = res.Expire
+	item.Remote.LastUpdate = time.Now().Unix()
+	item.Remote.UpdateFailed = false
+	item.Remote.NextUpdate = 0
 
 	if err := h.cfg.CommitRemoteProfile(res.TempPath, targetRelPath, *item, requireExists); err != nil {
 		return false, err
