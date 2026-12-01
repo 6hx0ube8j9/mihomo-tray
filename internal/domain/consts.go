@@ -110,7 +110,7 @@ const (
 	// 字符串策略默认值
 	DefaultMode         = ModeRule
 	DefaultLogLevel     = "info"
-	DefaultTrayLogLevel = "error"
+	DefaultAppLogLevel = "error"
 
 	// 端口默认值
 	DefaultMixedPort = 7890
