@@ -33,7 +33,7 @@ func superviseStartup(exePath, baseDir string) (*sys.SingleInstanceGuard, io.Clo
 	admin := sys.IsAdmin()
 	cfgMgr := config.NewManager(baseDir, exePath)
 	cfgMgr.LoadAndInitMemory()
-	logger.SyncLogLevel(cfgMgr.GetConfig().General.TrayLogLevel)
+	logger.SyncLogLevel(cfgMgr.GetConfig().General.AppLogLevel)
 
 	slog.Info("程序启动", "admin", admin, "pid", os.Getpid())
 
