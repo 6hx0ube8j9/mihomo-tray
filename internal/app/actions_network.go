@@ -14,14 +14,8 @@ import (
 // ============================================================================
 
 func (a *Application) handleToggleProxy(ctx context.Context, cmd domain.UICommand) {
-	enable := cmd.Payload == "true"
-	title := "开启代理"
-	if !enable {
-		title = "关闭代理"
-	}
-
-	a.asyncRunError(ctx, title, func() error {
-		return a.ProxyGuard.SetProxy(enable)
+	a.asyncRunError(ctx, "系统代理", func() error {
+		return a.ProxyGuard.SetProxy(cmd.Payload == "true")
 	})
 }
 
