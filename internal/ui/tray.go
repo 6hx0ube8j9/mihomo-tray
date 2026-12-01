@@ -192,14 +192,14 @@ func (t *Tray) buildMenuSkeleton() {
 	})
 
 	moreMenu, _ := t.addSubMenu("更多设置")
-	t.addActionTo(moreMenu, fmt.Sprintf("打开应用配置: %s", domain.AppConfigName), func() {
+	t.addActionTo(moreMenu, fmt.Sprintf("打开程序配置 (%s)", domain.AppConfigName), func() {
 		t.engine.SendTrayCommand(domain.ActionOpenAppConfig, "")
 	})
 	t.addSeparatorTo(moreMenu)
 	t.addActionTo(moreMenu, "复制接口访问密码", func() {
 		t.engine.SendTrayCommand(domain.ActionCopyWebUIPassword, "")
 	})
-	t.addActionTo(moreMenu, "清除 Web 面板缓存", func() {
+	t.addActionTo(moreMenu, "清理 Web 面板缓存", func() {
 		t.engine.SendTrayCommand(domain.ActionClearWebUICache, "")
 	})
 
@@ -290,7 +290,7 @@ func (t *Tray) ShowNotification(title, message string) {
 			return
 		}
 		if err := t.ni.ShowInfo(title, message); err != nil {
-			slog.Warn("托盘通知失败", "title", title, "err", err)
+			slog.Debug("托盘通知失败", "title", title, "err", err)
 		}
 	})
 }
