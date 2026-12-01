@@ -20,10 +20,10 @@ const (
 )
 
 type ProxyGuard struct {
-	cfg           *config.Manager
-	st            *state.RuntimeState
-	onAlert       func(msg string)
-	onStateChange func()
+ 	cfg              *config.Manager
+ 	st               *state.RuntimeState
+	onExternalChange func()
+ 	onStateChange    func()
 
 	mu              sync.Mutex
 	lastAppliedPort string
@@ -31,14 +31,14 @@ type ProxyGuard struct {
 	reconciling     atomic.Bool
 }
 
-func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onAlert func(msg string), onStateChange func()) *ProxyGuard {
-	return &ProxyGuard{
-		cfg:           cfg,
-		st:            st,
-		onAlert:       onAlert,
-		onStateChange: onStateChange,
-	}
-}
+func NewProxyGuard(cfg *config.Manager, st *state.RuntimeState, onExternalChange func(), onStateChange func()) *ProxyGuard {
+ 	return &ProxyGuard{
+ 		cfg:              cfg,
+ 		st:               st,
+		onExternalChange: onExternalChange,
+ 		onStateChange:    onStateChange,
+ 	}
+ }
 
 func (g *ProxyGuard) SetProxy(enable bool) error {
 	if g.st.IsExiting() {
@@ -141,7 +141,7 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 	case <-timer.C:
 	}
 
-	var alertMsg string
+	var externalChanged bool
 	var stateChanged bool
 
 	g.mu.Lock()
@@ -149,33 +149,34 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 		cfg := g.cfg.GetConfig()
 		if cfg.General.SystemProxy {
 			portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
-		if !hasPort {
-			g.disableInternalLocked()
-			stateChanged = true
-		} else if cur, err := sys.GetSystemProxy(); err == nil {
-			expectedServer := domain.LocalhostIP + ":" + portStr
-			switch {
-			case cur.Enabled && strings.TrimSpace(cur.Server) != "":
-				if !cur.Matches(expectedServer) {
-					slog.Warn("系统代理已变更", "server", cur.Server)
-					g.disableInternalLocked()
-					alertMsg = "系统代理被其他程序修改，已停止接管"
-					stateChanged = true
-				}
-			case g.lastAutoHeal.IsZero() || time.Since(g.lastAutoHeal) >= proxyHealCooldown:
-				if err := sys.EnableSystemProxy(portStr); err == nil {
-					g.lastAppliedPort = portStr
-					g.lastAutoHeal = time.Now()
-					slog.Info("已恢复系统代理")
-				} else {
-					slog.Error("恢复系统代理失败", "err", err)
-					g.disableInternalLocked()
-					stateChanged = true
-				}
-			default:
-				slog.Info("系统代理已被外部关闭")
+			if !hasPort {
 				g.disableInternalLocked()
 				stateChanged = true
+			} else if cur, err := sys.GetSystemProxy(); err == nil {
+				expectedServer := domain.LocalhostIP + ":" + portStr
+				switch {
+				case cur.Enabled && strings.TrimSpace(cur.Server) != "":
+					if !cur.Matches(expectedServer) {
+						slog.Warn("系统代理被外部修改", "server", cur.Server)
+						g.disableInternalLocked()
+						externalChanged = true
+						stateChanged = true
+					}
+				case g.lastAutoHeal.IsZero() || time.Since(g.lastAutoHeal) >= proxyHealCooldown:
+					if err := sys.EnableSystemProxy(portStr); err == nil {
+						g.lastAppliedPort = portStr
+						g.lastAutoHeal = time.Now()
+						slog.Info("已恢复系统代理")
+					} else {
+						slog.Error("恢复系统代理失败", "err", err)
+						g.disableInternalLocked()
+						stateChanged = true
+					}
+				default:
+					slog.Info("系统代理已被外部关闭")
+					g.disableInternalLocked()
+					stateChanged = true
+				}
 			}
 		}
 	}
@@ -184,8 +185,8 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 	if stateChanged && g.onStateChange != nil {
 		g.onStateChange()
 	}
-	if alertMsg != "" && g.onAlert != nil {
-		g.onAlert(alertMsg)
+	if externalChanged && g.onExternalChange != nil {
+		g.onExternalChange()
 	}
 }
 
