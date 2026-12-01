@@ -26,7 +26,7 @@ func ValidateDirWritable(dir string) error {
 
 	cleanDir, err := filepath.Abs(dir)
 	if err != nil {
-		return fmt.Errorf("%w: %s", ErrInvalidPath, dir)
+		return fmt.Errorf("%w: %s: %w", ErrInvalidPath, dir, err)
 	}
 
 	if IsOtherUserProfileDir(cleanDir) {
@@ -38,7 +38,7 @@ func ValidateDirWritable(dir string) error {
 	}
 
 	if err := ProbeDirWritableZeroIO(cleanDir); err != nil {
-		return fmt.Errorf("%w: %s (%v)", ErrDirPermissionDenied, cleanDir, err)
+		return fmt.Errorf("%w: %s: %w", ErrDirPermissionDenied, cleanDir, err)
 	}
 
 	return nil
