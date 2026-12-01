@@ -38,7 +38,7 @@ func WriteToClipboard(text string) error {
 
 	hMem, err := makeClipboardBuffer(text)
 	if err != nil {
-		return fmt.Errorf("构造剪贴板数据失败: %w", err)
+		return err
 	}
 
 	if err := openClipboardWithRetry(8, 15*time.Millisecond); err != nil {
@@ -67,16 +67,18 @@ func makeClipboardBuffer(text string) (uintptr, error) {
 	}
 
 	size := uintptr(len(u16) * 2)
-	hMem, _, callErr := procGlobalAlloc.Call(gmemMoveable, size)
+	
+    hMem, _, callErr := procGlobalAlloc.Call(gmemMoveable, size)
 	if hMem == 0 {
-		return 0, fmt.Errorf("GlobalAlloc 失败: %w", callErr)
+		return fmt.Errorf("分配剪贴板内存失败: %w", callErr)
 	}
 
 	ptr, _, callErr := procGlobalLock.Call(hMem)
 	if ptr == 0 {
 		procGlobalFree.Call(hMem)
-		return 0, fmt.Errorf("GlobalLock 失败: %w", callErr)
+		return fmt.Errorf("锁定剪贴板内存失败: %w", callErr)
 	}
+	
 	defer procGlobalUnlock.Call(hMem)
 	
     _, _, _ = procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&u16[0])), size)
@@ -96,5 +98,5 @@ func openClipboardWithRetry(attempts int, interval time.Duration) error {
 			time.Sleep(interval)
 		}
 	}
-	return fmt.Errorf("打开系统剪贴板超时: %w", lastErr)
+	return fmt.Errorf("打开剪贴板超时: %w", lastErr)
 }
