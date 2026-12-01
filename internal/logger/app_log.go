@@ -173,7 +173,7 @@ func ParseLevel(s string) slog.Level {
 
 func SyncLogLevel(levelStr string) {
 	if strings.TrimSpace(levelStr) == "" {
-		levelStr = domain.DefaultTrayLogLevel
+		levelStr = domain.DefaultAppLogLevel
 	}
 	GlobalLogLevel.Set(ParseLevel(levelStr))
 }
