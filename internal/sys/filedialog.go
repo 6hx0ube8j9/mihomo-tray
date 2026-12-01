@@ -114,7 +114,7 @@ func OpenFileDialog(opts FileDialogOptions) (string, bool, error) {
 		defer procCoUninitialize.Call()
 	case rpcEChangedMod:
 	default:
-		return "", false, fmt.Errorf("CoInitializeEx failed: 0x%08x", uint32(hrInit))
+		return "", false, fmt.Errorf("com init: 0x%08x", uint32(hrInit))
 	}
 
 	var dlg *comObject
@@ -126,7 +126,7 @@ func OpenFileDialog(opts FileDialogOptions) (string, bool, error) {
 		uintptr(unsafe.Pointer(&dlg)),
 	)
 	if int32(hr) < 0 || dlg == nil {
-		return "", false, fmt.Errorf("CoCreateInstance(IFileOpenDialog) failed: 0x%08x", uint32(hr))
+		return "", false, fmt.Errorf("create file open dialog: 0x%08x", uint32(hr))
 	}
 	defer dlg.release()
 
@@ -188,13 +188,13 @@ func OpenFileDialog(opts FileDialogOptions) (string, bool, error) {
 		return "", false, nil
 	}
 	if int32(hrShow) < 0 {
-		return "", false, fmt.Errorf("IFileOpenDialog.Show failed: 0x%08x", uint32(hrShow))
+		return "", false, fmt.Errorf("show file open dialog: 0x%08x", uint32(hrShow))
 	}
 
 	var resultItem *comObject
 	hrRes, _, _ := syscall.SyscallN(dlg.method(vtblFileDialogGetResult), uintptr(unsafe.Pointer(dlg)), uintptr(unsafe.Pointer(&resultItem)))
 	if int32(hrRes) < 0 || resultItem == nil {
-		return "", false, fmt.Errorf("IFileOpenDialog.GetResult failed: 0x%08x", uint32(hrRes))
+		return "", false, fmt.Errorf("get file dialog result: 0x%08x", uint32(hrRes))
 	}
 	defer resultItem.release()
 
@@ -206,7 +206,7 @@ func OpenFileDialog(opts FileDialogOptions) (string, bool, error) {
 		uintptr(unsafe.Pointer(&pszPath)),
 	)
 	if int32(hrName) < 0 || pszPath == nil {
-		return "", false, fmt.Errorf("IShellItem.GetDisplayName failed: 0x%08x", uint32(hrName))
+		return "", false, fmt.Errorf("get file display name: 0x%08x", uint32(hrName))
 	}
 	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(pszPath)))
 
