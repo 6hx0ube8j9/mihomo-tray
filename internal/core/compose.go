@@ -51,7 +51,7 @@ func parseSingleYAMLMapping(sourceYAML []byte) (*yaml.Node, *yaml.Node, error) {
 
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err == nil {
-		return nil, nil, &ConfigError{Msg: "配置文件包含了多份独立配置 ('---')"}
+		return nil, nil, &ConfigError{Msg: "配置文件包含多个 YAML 文档"}
 	} else if !errors.Is(err, io.EOF) {
 		return nil, nil, cleanYAMLErr(err)
 	}
@@ -62,7 +62,7 @@ func parseSingleYAMLMapping(sourceYAML []byte) (*yaml.Node, *yaml.Node, error) {
 
 	rootMap := root.Content[0]
 	if rootMap.Kind != yaml.MappingNode {
-		return nil, nil, &ConfigError{Msg: "配置文件缺少核心字段"}
+		return nil, nil, &ConfigError{Msg: "配置文件格式无效"}
 	}
 
 	return &root, rootMap, nil
