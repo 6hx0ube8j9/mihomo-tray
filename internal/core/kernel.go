@@ -266,7 +266,7 @@ func (km *KernelManager) WaitForReady(ctx context.Context) error {
 
 			if !hasLoggedSlow && time.Since(startTime) > 10*time.Second {
 				ticker.Reset(slowPollInterval)
-				slog.Info("等待内核启动中...")
+				slog.Info("内核启动中，请稍等")
 				hasLoggedSlow = true
 			}
 		}
@@ -276,7 +276,7 @@ func (km *KernelManager) WaitForReady(ctx context.Context) error {
 func (km *KernelManager) handleSessionCrash(res sessionResult, sessionGen uint64, backoff *crashBackoff) (halted bool, haltErr error) {
 	if res.startErr != nil {
 		if errors.Is(res.startErr, os.ErrNotExist) {
-			slog.Error("内核可执行文件缺失，已暂停", "err", res.startErr)
+			slog.Error("内核文件缺失，已暂停", "err", res.startErr)
 			backoff.reset()
 			if km.haltIfCurrent(sessionGen) {
 				return true, res.startErr
@@ -294,7 +294,7 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, sessionGen uint64
 			return false, nil
 		}
 		if isFirst {
-			slog.Error("启动内核进程失败", "err", res.startErr)
+			slog.Warn("启动内核失败，准备重试", "err", res.startErr)
 		}
 		backoff.advanceDelay()
 		return false, nil
@@ -302,56 +302,65 @@ func (km *KernelManager) handleSessionCrash(res sessionResult, sessionGen uint64
 
 	summary := analyzeKernelLog(res.crashLog)
 	hasCoreLog := km.logger != nil && km.logger.WriteErrors(summary.errorLines)
+	errMsg := summary.primaryError()
 
-	logCrash := func(msg string) {
-		if hasCoreLog {
-			msg += "，详细信息请查看 core.log"
+	logCrash := func(level slog.Level, msg string, extra ...any) {
+		args := make([]any, 0, len(extra)+4)
+		args = append(args, extra...)
+		if errMsg != "" {
+			args = append(args, "reason", errMsg)
 		}
-		slog.Error(msg)
+		if hasCoreLog {
+			args = append(args, "log", domain.CoreLogFile)
+		}
+		slog.Log(context.Background(), level, msg, args...)
 	}
 
 	if res.timedOut {
-		logCrash("内核启动超时，已暂停")
+		logCrash(slog.LevelError, "内核启动超时，已暂停")
 		backoff.reset()
 		if !km.haltIfCurrent(sessionGen) {
 			return false, nil
 		}
-		if errMsg := summary.primaryError(); errMsg != "" {
+		if errMsg != "" {
 			return true, &ConfigError{Msg: errMsg}
 		}
 		return true, context.DeadlineExceeded
 	}
 
 	if summary.hasFatal {
-		logCrash("内核致命错误，已暂停")
+		logCrash(slog.LevelError, "内核致命错误，已暂停")
 		backoff.reset()
 		if !km.haltIfCurrent(sessionGen) {
 			return false, nil
 		}
-		if errMsg := summary.primaryError(); errMsg != "" {
+		if errMsg != "" {
 			return true, &ConfigError{Msg: errMsg}
 		}
 		return true, errors.New("内核致命错误")
 	}
 
 	if res.wasReady && res.runDuration >= quickCrashThreshold {
-		logCrash("内核异常退出，正在重启")
+		logCrash(slog.LevelError, "内核异常退出，准备重启")
 		backoff.reset()
 		return false, nil
 	}
 
 	if backoff.recordCrash(res.runDuration) {
-		logCrash("内核连续异常退出，已暂停")
+		logCrash(slog.LevelError, "内核连续异常退出，已暂停")
 		backoff.reset()
 		if !km.haltIfCurrent(sessionGen) {
 			return false, nil
 		}
-		if errMsg := summary.primaryError(); errMsg != "" {
+		if errMsg != "" {
 			return true, &ConfigError{Msg: errMsg}
 		}
 		return true, errors.New("内核连续异常退出")
 	}
 
+	if backoff.count == 1 {
+		logCrash(slog.LevelWarn, "内核异常退出，准备重试", "delay", backoff.delay)
+	}
 	backoff.advanceDelay()
 	return false, nil
 }
