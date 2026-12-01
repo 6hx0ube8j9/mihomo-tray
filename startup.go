@@ -198,7 +198,7 @@ func handleElevation(
 	runAsAdmin := cfg.General.RunAsAdmin
 
 	if taskInSync && (cfgAutostart || runAsAdmin || isDirRestricted) {
-		slog.Info("尝试静默提权")
+		slog.Debug("尝试静默提权")
 
 		(*guardPtr).Close()
 		if err := sys.RunScheduledTask(domain.AppTaskName); err == nil {
