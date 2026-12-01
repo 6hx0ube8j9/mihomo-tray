@@ -159,7 +159,7 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	}
 
 	if resp.AllowLan != cfg.Config.AllowLan {
-		slog.Info("内核局域网共享更新", "to", resp.AllowLan)
+		slog.Info("内核局域网代理更新", "from", cfg.Config.AllowLan, "to", resp.AllowLan)
 		a := resp.AllowLan
 		res.Diff.AllowLan = &a
 		res.Changed = true
@@ -212,20 +212,20 @@ func (p *KernelProbe) reconcileTunStatus(
 
 		if p.st.IsTunStartingTimedOut() {
 			p.tunDropWarned = false
-			return true, "TUN 模式启动超时 (20s)", nil, true
+			return true, "启动超时 (20s)", nil, true
 		}
 
 		if p.st.IsTunStarting() {
 			p.tunDropWarned = false
 			if !kernelEnable && kernelDevice != "" && realAlive {
-				return true, fmt.Sprintf("虚拟网卡 [%s] 已被其他程序占用", targetDev), nil, true
+				return true, fmt.Sprintf("虚拟网卡 %s 已被其他程序占用", targetDev), nil, true
 			}
 			return false, "", nil, false
 		}
 
 		if !kernelEnable && !realAlive {
 			p.tunDropWarned = false
-			slog.Info("外部已关闭 TUN 模式，同步状态", "device", targetDev)
+			slog.Info("外部已关闭 TUN，同步状态", "device", targetDev)
 			p.st.ClearTunLost()
 			return false, "", &bFalse, true
 		}
@@ -233,7 +233,7 @@ func (p *KernelProbe) reconcileTunStatus(
 		if kernelEnable && !realAlive {
 			if !p.st.IsTunDropDebouncing() && !p.tunDropWarned {
 				p.tunDropWarned = true
-				slog.Warn("TUN 虚拟网卡掉线已超过 6 秒", "device", targetDev)
+				slog.Warn("TUN 虚拟网卡掉线", "device", targetDev)
 				return false, "", nil, true
 			}
 		}
@@ -243,7 +243,7 @@ func (p *KernelProbe) reconcileTunStatus(
 
 	p.tunDropWarned = false
 	if kernelEnable && realAlive {
-		slog.Info("外部已开启 TUN 模式，同步状态", "device", targetDev)
+		slog.Info("外部已开启 TUN，同步状态", "device", targetDev)
 		p.st.ClearTunStarting()
 		p.st.ClearTunLost()
 		return false, "", &bTrue, true
