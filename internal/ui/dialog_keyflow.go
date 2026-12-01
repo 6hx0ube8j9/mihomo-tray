@@ -214,7 +214,7 @@ func SetupDialogKeyFlow(dlg *walk.Dialog, acceptPB, cancelPB *walk.PushButton) f
 		tid := win.GetCurrentThreadId()
 		hHook, _, err := procSetWindowsHookExW.Call(uintptr(whGetMessage), kfCallback, 0, uintptr(tid))
 		if hHook == 0 {
-			slog.Warn("安装窗口按键监听钩子失败", "tid", tid, "err", err)
+			slog.Debug("安装窗口按键监听钩子失败", "tid", tid, "err", err)
 		} else {
 			activeHookId = hHook
 		}
