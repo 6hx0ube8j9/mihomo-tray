@@ -78,11 +78,13 @@ func RunEditor(owner walk.Form, cfg EditorConfig) bool {
 	}.Create(owner)
 
 	if err != nil {
-		slog.Error("创建窗口失败", "title", cfg.Title, "err", err)
+		slog.Error("创建编辑窗口失败", "title", cfg.Title, "err", err)
 		return false
 	}
 
+	var dlgIcon *walk.Icon
 	if icon, iconErr := walk.NewIconFromResourceId(1); iconErr == nil {
+		dlgIcon = icon
 		_ = dlg.SetIcon(icon)
 	}
 
@@ -91,6 +93,9 @@ func RunEditor(owner walk.Form, cfg EditorConfig) bool {
 	defer func() {
 		cleanupKeyFlow()
 		dlg.Dispose()
+		if dlgIcon != nil {
+			dlgIcon.Dispose()
+		}
 	}()
 
 	if cfg.OnReady != nil {
