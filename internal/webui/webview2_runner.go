@@ -152,7 +152,7 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchG
 
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("WebView2 运行崩溃", "err", r, "stack", string(debug.Stack()))
+				slog.Error("WebView2 运行崩溃", "panic", r, "stack", string(debug.Stack()))
 				wv2Broken.Store(true)
 				if hwnd != 0 {
 					sys.HideWindow(hwnd)
