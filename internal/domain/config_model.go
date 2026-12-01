@@ -73,12 +73,10 @@ type ProfileManager struct {
 	Items  []ProfileItem `json:"items"`
 }
 
-type ProfileItem struct {
-	Name         string `json:"name"`
-	Path         string `json:"path"`
-	URL          string `json:"url,omitempty"`
+type RemoteMeta struct {
+	URL          string `json:"url"`
 	AutoUpdate   bool   `json:"auto_update"`
-	Interval     int    `json:"interval,omitempty"`
+	Interval     int    `json:"interval"`
 	LastUpdate   int64  `json:"last_update,omitempty"`
 	UpdateFailed bool   `json:"update_failed,omitempty"`
 	NextUpdate   int64  `json:"next_update,omitempty"`
@@ -86,6 +84,12 @@ type ProfileItem struct {
 	Download     int64  `json:"download,omitempty"`
 	Total        int64  `json:"total,omitempty"`
 	Expire       int64  `json:"expire,omitempty"`
+}
+
+type ProfileItem struct {
+	Name   string      `json:"name"`
+	Path   string      `json:"path"`
+	Remote *RemoteMeta `json:"remote,omitempty"`
 }
 
 type FetchResult struct {
@@ -200,23 +204,22 @@ func TruncateMiddle(name string) string {
 }
 
 func (p ProfileItem) IsRemote() bool {
-	return strings.TrimSpace(p.URL) != ""
+	return p.Remote != nil && strings.TrimSpace(p.Remote.URL) != ""
 }
 
 func (p ProfileItem) IsAutoUpdateEnabled() bool {
-	return p.IsRemote() && p.AutoUpdate && p.Interval > 0
+	return p.IsRemote() && p.Remote.AutoUpdate && p.Remote.Interval > 0
 }
 
 func (p ProfileItem) FormatLastUpdateText() string {
-	if p.LastUpdate <= 0 {
+	if !p.IsRemote() || p.Remote.LastUpdate <= 0 {
 		return "从未更新"
 	}
 
-	diff := time.Since(time.Unix(p.LastUpdate, 0))
+	diff := time.Since(time.Unix(p.Remote.LastUpdate, 0))
 	if diff < time.Minute {
 		return "刚刚"
 	}
-
 	if days := int(diff / (24 * time.Hour)); days >= 1 {
 		return fmt.Sprintf("%d 天前", days)
 	}
@@ -230,13 +233,13 @@ func (p ProfileItem) IsUpdateDue() bool {
 	if !p.IsAutoUpdateEnabled() {
 		return false
 	}
-	if p.NextUpdate > 0 {
-		return time.Now().Unix() >= p.NextUpdate
+	if p.Remote.NextUpdate > 0 {
+		return time.Now().Unix() >= p.Remote.NextUpdate
 	}
-	if p.LastUpdate <= 0 {
+	if p.Remote.LastUpdate <= 0 {
 		return true
 	}
-	return time.Since(time.Unix(p.LastUpdate, 0)) >= time.Duration(p.Interval)*24*time.Hour
+	return time.Since(time.Unix(p.Remote.LastUpdate, 0)) >= time.Duration(p.Remote.Interval)*24*time.Hour
 }
 
 // IsValidSecret reports whether s contains only printable ASCII characters without spaces (33-126).
