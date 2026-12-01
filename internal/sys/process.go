@@ -3,6 +3,7 @@
 package sys
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -231,7 +232,7 @@ func IsPidRunning(pid uint32, expectedExeName string) bool {
 
 func SendCtrlBreak(pid uint32) error {
 	if pid == 0 {
-		return fmt.Errorf("invalid pid")
+		return errors.New("invalid pid")
 	}
 
 	procSetConsoleCtrlHandler.Call(0, 1)
@@ -240,7 +241,7 @@ func SendCtrlBreak(pid uint32) error {
 
 	r1, _, err := procAttachConsole.Call(uintptr(pid))
 	if r1 == 0 {
-		return fmt.Errorf("attachConsole 失败: %w", err)
+		return fmt.Errorf("attach console: %w", err)
 	}
 
 	defer procFreeConsole.Call()
