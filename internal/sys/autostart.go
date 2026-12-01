@@ -62,22 +62,22 @@ func ToggleAutoStart(appName, exePath, baseDir string, enable bool) error {
 		}
 		defer os.Remove(tempXML)
 
-		cmd := newSchtasksCmd("/Create", "/TN", appName, "/XML", tempXML, "/F")
+        cmd := newSchtasksCmd("/Create", "/TN", appName, "/XML", tempXML, "/F")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			if msg := strings.TrimSpace(decodeConsole(out)); msg != "" {
-				return fmt.Errorf("导入计划任务失败: %s", msg)
+				return fmt.Errorf("导入开机自启任务失败: %s: %w", msg, err)
 			}
-			return fmt.Errorf("导入计划任务失败: %w", err)
+			return fmt.Errorf("导入开机自启任务失败: %w", err)
 		}
 		return nil
 	}
 
-	cmd := newSchtasksCmd("/Delete", "/TN", appName, "/F")
+    cmd := newSchtasksCmd("/Delete", "/TN", appName, "/F")
 	if out, err := cmd.CombinedOutput(); err != nil && CheckAutoStartStatus(appName) {
 		if msg := strings.TrimSpace(decodeConsole(out)); msg != "" {
-			return fmt.Errorf("删除计划任务失败: %s", msg)
+			return fmt.Errorf("删除开机自启任务失败: %s: %w", msg, err)
 		}
-		return fmt.Errorf("删除计划任务失败: %w", err)
+		return fmt.Errorf("删除开机自启任务失败: %w", err)
 	}
 	return nil
 }
