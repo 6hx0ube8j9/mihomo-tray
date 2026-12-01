@@ -56,7 +56,7 @@ func (u *ProfileUpdater) Trigger(ctx context.Context) {
 			}
 
 			if !p.IsUpdateDue() {
-				if p.NextUpdate == 0 {
+				if p.Remote == nil || p.Remote.NextUpdate == 0 {
 					delete(u.failCounts, p.Path)
 				}
 				continue
@@ -70,7 +70,7 @@ func (u *ProfileUpdater) Trigger(ctx context.Context) {
 			} else if ctx.Err() == nil && !errors.Is(err, ErrProfileUpdating) && !errors.Is(err, config.ErrProfileNotFound) {
 				u.failCounts[p.Path]++
 				if u.failCounts[p.Path] >= maxAutoUpdateRetries {
-					cooldown := time.Duration(p.Interval) * 24 * time.Hour
+					cooldown := time.Duration(p.Remote.Interval) * 24 * time.Hour
 					if cooldown > maxRetryCooldown {
 						cooldown = maxRetryCooldown
 					}
