@@ -70,13 +70,13 @@ func makeClipboardBuffer(text string) (uintptr, error) {
 	
     hMem, _, callErr := procGlobalAlloc.Call(gmemMoveable, size)
 	if hMem == 0 {
-		return fmt.Errorf("分配剪贴板内存失败: %w", callErr)
+		return 0, fmt.Errorf("分配剪贴板内存失败: %w", callErr)
 	}
 
 	ptr, _, callErr := procGlobalLock.Call(hMem)
 	if ptr == 0 {
 		procGlobalFree.Call(hMem)
-		return fmt.Errorf("锁定剪贴板内存失败: %w", callErr)
+		return 0, fmt.Errorf("锁定剪贴板内存失败: %w", callErr)
 	}
 	
 	defer procGlobalUnlock.Call(hMem)
