@@ -32,7 +32,7 @@ func (a *Application) runExclusiveProfileAction(ctx context.Context, action stat
 func (a *Application) runExclusive(ctx context.Context, action state.KernelAction, title, pendingProfile string, task func() error) {
 	gen, ok := a.State.TryBeginProfileAction(action, pendingProfile)
 	if !ok {
-		slog.Info("操作已忽略，当前系统繁忙", "action", title, "holding", a.State.CurrentAction().String())
+		slog.Debug("系统繁忙，忽略操作", "action", title, "holding", a.State.CurrentAction().String())
 		a.Presenter.ForcePushUIState()
 		a.notifyError(ctx, title, errSystemBusy)
 		return
