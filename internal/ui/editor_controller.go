@@ -258,11 +258,11 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 		rURL = domain.DefaultRemoteWebUIURL
 	}
 
-	fail := func(target *walk.LineEdit, msg string) bool {
+    fail := func(target *walk.LineEdit, msg string) bool {
 		if target != nil {
 			target.SetFocus()
 		}
-		RunErrorDialog(dlg, "保存失败", msg)
+		RunErrorDialog(dlg, "Web 面板设置", msg)
 		return false
 	}
 
@@ -270,7 +270,7 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 	case !netutil.IsValidHostPort(addr):
 		return fail(f.addrEdit, "外部控制地址格式无效")
 	case netutil.IsPublicAddress(addr) && secret == "":
-		return fail(f.secretEdit, "当前外部控制地址支持公网访问，密码不能为空")
+		return fail(f.secretEdit, "外网监听时密码不能为空")
 	case secret != "" && !domain.IsValidSecret(secret):
 		return fail(f.secretEdit, "密码包含非法字符")
 	case !netutil.IsValidHTTPURL(rURL):
@@ -285,7 +285,7 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 			return fail(f.pathEdit, "浏览器路径无效或文件不存在")
 		}
 		if mode == domain.WebOpenModeApp && !browser.IsChromium(cPath, f.baseDir) {
-			if !RunConfirmDialog(dlg, "提示", "应用模式仅支持 Chromium 浏览器，是否继续保存？") {
+			if !RunConfirmDialog(dlg, "Web 面板设置", "应用模式仅支持 Chromium 内核浏览器，是否继续？") {
 				f.pathEdit.SetFocus()
 				return false
 			}
