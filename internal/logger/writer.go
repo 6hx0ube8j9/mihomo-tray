@@ -1,10 +1,13 @@
 package logger
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 	"sync"
 
+	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/fs"
 )
 
@@ -62,13 +65,13 @@ func (w *RollingLogWriter) rotate() {
 	w.file, _ = os.OpenFile(w.logPath, flags, 0666)
 	w.currSize = 0
 
-	if w.file != nil {
+    if w.file != nil {
 		n, _ := w.file.Write(utf8BOM)
 		w.currSize += int64(n)
 
 		if err != nil {
-			msg := []byte("[WARN] 日志轮转失败（文件被占用），已截断旧日志\r\n")
-			wn, _ := w.file.Write(msg)
+			msg := fmt.Sprintf("%s WARN  日志轮转失败，已截断旧日志 err=%v\r\n", time.Now().Format(domain.TimeFormatLog), err)
+			wn, _ := w.file.Write([]byte(msg))
 			w.currSize += int64(wn)
 		}
 	}
