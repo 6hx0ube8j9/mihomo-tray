@@ -36,7 +36,7 @@ func main() {
 
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("程序异常退出", "err", r)
+			slog.Error("程序异常退出", "panic", r)
 		}
 		application.SafeShutdown(cancel)
 	}()
