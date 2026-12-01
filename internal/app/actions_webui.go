@@ -131,11 +131,11 @@ func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICo
 	}
 
 	if err := sys.WriteToClipboard(secret); err != nil {
-		a.notifyError(ctx, "写入剪贴板", err)
+		a.notifyError(ctx, "复制密码", err)
 		return
 	}
 
-	a.showNotice("复制成功", "密码已复制到剪贴板")
+	a.showNotice("复制密码", "密码已复制到剪贴板")
 }
 
 func (a *Application) handleClearWebUICache(ctx context.Context, _ domain.UICommand) {
@@ -153,6 +153,6 @@ func (a *Application) handleClearWebUICache(ctx context.Context, _ domain.UIComm
 			return
 		}
 
-		a.showNotice("清理完成", "Web 面板缓存已清空")
+		a.showNotice("清理缓存", "Web 面板缓存已清空")
 	}()
 }
