@@ -35,13 +35,13 @@ func applyGeneralDefaults(gen *domain.GeneralConfig, isTainted *bool) {
 		*isTainted = true
 	}
 
-	if normalizedLevel, ok := normalizeTrayLogLevel(gen.TrayLogLevel); ok {
-		if gen.TrayLogLevel != normalizedLevel {
-			gen.TrayLogLevel = normalizedLevel
+	if normalizedLevel, ok := normalizeAppLogLevel(gen.AppLogLevel); ok {
+		if gen.AppLogLevel != normalizedLevel {
+			gen.AppLogLevel = normalizedLevel
 			*isTainted = true
 		}
 	} else {
-		gen.TrayLogLevel = domain.DefaultTrayLogLevel
+		gen.AppLogLevel = domain.DefaultAppLogLevel
 		*isTainted = true
 	}
 
@@ -248,7 +248,7 @@ func normalizeMode(mode string) (string, bool) {
 	}
 }
 
-func normalizeTrayLogLevel(level string) (string, bool) {
+func normalizeAppLogLevel(level string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "debug":
 		return "debug", true
