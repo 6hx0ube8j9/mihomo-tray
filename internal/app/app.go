@@ -74,7 +74,7 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 
 	app.Presenter = NewPresenter(cm, st, app.UIStateNotifyCh)
 	app.ProxyGuard = NewProxyGuard(cm, st, func() {
-		app.showNotice("系统代理已变更", "设置被其他程序修改，已停止接管")
+		app.showNotice("系统代理", "设置被其他程序修改，已停止接管")
 	}, app.Presenter.PushUIState)
 
 	app.KernelDeployer = NewKernelDeployer(cm, st, kernel, api)
@@ -110,7 +110,7 @@ func (a *Application) Bootstrap(ctx context.Context) {
 		slog.Error("启动配置失效，已回退空配置", "err", err)
 		a.FallbackToEmpty(ctx, "")
 	} else if err := a.KernelDeployer.PrepareBootConfig(); err != nil {
-		slog.Error("启动配置解析失败，已回退空配置", "err", err)
+		slog.Error("启动配置准备失败，已回退空配置", "err", err)
 		a.FallbackToEmpty(ctx, "")
 	}
 
@@ -185,7 +185,7 @@ func (a *Application) FallbackToEmpty(ctx context.Context, reason string) {
 func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPath string) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("后台重载异常", "path", targetRelPath, "err", r)
+			slog.Error("后台重载异常", "path", targetRelPath, "panic", r)
 		}
 	}()
 
@@ -193,12 +193,12 @@ func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPa
 		return
 	}
 	if !a.KernelDeployer.IsKernelRunning() {
-		slog.Info("内核未就绪，跳过后台重载", "path", targetRelPath)
+		slog.Debug("内核未就绪，跳过后台重载", "path", targetRelPath)
 		return
 	}
 
 	if !a.State.TryBeginAction(state.ActionReload) {
-		slog.Info("跳过后台重载，系统繁忙", "path", targetRelPath)
+		slog.Debug("系统繁忙，跳过后台重载", "path", targetRelPath)
 		return
 	}
 
@@ -212,7 +212,7 @@ func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPa
 		return
 	}
 	if !a.KernelDeployer.IsKernelRunning() {
-		slog.Info("内核未就绪，跳过后台重载", "path", targetRelPath)
+		slog.Debug("内核未就绪，跳过后台重载", "path", targetRelPath)
 		return
 	}
 
@@ -319,12 +319,10 @@ func (a *Application) eventLoop(ctx context.Context) {
 				a.ProxyGuard.Sync()
 
 			case domain.EventKernelCrashed:
-				slog.Warn("内核异常退出")
 				a.State.SetPhase(domain.PhaseInitializing)
 				a.ProxyGuard.Sync()
 
 			case domain.EventKernelHalted:
-				slog.Warn("内核已暂停")
 				origin := a.KernelDeployer.LastRestartOrigin()
 				a.KernelDeployer.ClearRestartOrigin()
 				a.State.SetPhase(domain.PhaseInitializing)
