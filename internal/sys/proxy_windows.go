@@ -91,10 +91,6 @@ func EnableSystemProxy(serverStr string, bypassStr ...string) error {
 		bypass = strings.TrimSpace(bypassStr[0])
 	}
 
-	if curr, err := GetSystemProxy(); err == nil && curr.Enabled && curr.Matches(server) {
-		return nil
-	}
-
 	serverPtr, err := windows.UTF16PtrFromString(server)
 	if err != nil {
 		return err
