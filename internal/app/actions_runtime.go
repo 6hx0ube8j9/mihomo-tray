@@ -24,7 +24,7 @@ func (a *Application) syncDiskConfigAndPrivilege() (needReopenWebUI bool, err er
 	}
 
 	nextCfg := a.Cfg.GetConfig()
-	logger.SyncLogLevel(nextCfg.General.TrayLogLevel)
+	logger.SyncLogLevel(nextCfg.General.AppLogLevel)
 	a.KernelTuner.ReconcilePrivilege()
 
 	return prevCtrl != nextCfg.ControllerSettings() || prevUI != nextCfg.Config.ExternalUIName, nil
