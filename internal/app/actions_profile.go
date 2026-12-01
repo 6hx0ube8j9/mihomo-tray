@@ -44,7 +44,7 @@ func (a *Application) handleProfileAdded(ctx context.Context, targetRelPath stri
 			if a.Cfg.GetActivePath() != "" {
 				return nil
 			}
-			return a.applyAndSyncRuntime(ctx, targetRelPath, "激活首个导入配置")
+			return a.applyAndSyncRuntime(ctx, targetRelPath, "激活配置")
 		})
 		return
 	}
@@ -244,7 +244,7 @@ func (a *Application) handleRemoveProfile(ctx context.Context, cmd domain.UIComm
 	}
 
 	go func(path string) {
-		if a.ui == nil || !a.ui.ShowConfirm(actionOriginFrom(ctx), "删除确认", "此操作将同时删除本地文件，是否确定？") {
+		if a.ui == nil || !a.ui.ShowConfirm(actionOriginFrom(ctx), "删除配置", "确定删除该配置及本地文件？") {
 			return
 		}
 
@@ -283,7 +283,7 @@ func (a *Application) openProfile(targetRelPath string) error {
 
 func (a *Application) handleOpenConfigFile(ctx context.Context, cmd domain.UICommand) {
 	if cmd.Payload == "" {
-		a.showError(ctx, "打开配置", "当前未选择配置文件")
+		a.showError(ctx, "打开配置", config.ErrProfilePathEmpty.Error())
 		return
 	}
 	a.asyncRunError(ctx, "打开配置", func() error {
@@ -294,7 +294,7 @@ func (a *Application) handleOpenConfigFile(ctx context.Context, cmd domain.UICom
 func (a *Application) handleEditCurrentConfig(ctx context.Context, _ domain.UICommand) {
 	active := a.Cfg.GetActivePath()
 	if active == "" {
-		a.showError(ctx, "编辑配置", "当前未选择配置文件")
+		a.showError(ctx, "编辑配置", config.ErrProfilePathEmpty.Error())
 		return
 	}
 	a.asyncRunError(ctx, "编辑配置", func() error {
