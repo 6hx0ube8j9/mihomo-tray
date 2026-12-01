@@ -17,8 +17,8 @@ const profileFileExt = ".yaml"
 var (
 	ErrProfileLimitExceeded = fmt.Errorf("配置文件已达 %d 个上限", domain.MaxProfileCount)
 	ErrProfileNameConflict  = errors.New("配置名称已存在")
-	ErrProfilePathEmpty     = errors.New("未指定配置文件路径")
-	ErrProfileNotFound      = errors.New("目标文件不存在")
+	ErrProfilePathEmpty     = errors.New("未选择配置文件")
+	ErrProfileNotFound      = errors.New("配置文件不存在")
 	ErrProfileEmpty         = errors.New("配置文件内容为空")
 )
 
