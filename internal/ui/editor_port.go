@@ -61,7 +61,7 @@ func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaul
 
 			if conflictEdit != nil {
 				conflictEdit.SetFocus()
-				RunErrorDialog(dlg, "端口冲突", "代理端口不能重复 (0 为禁用)")
+				RunErrorDialog(dlg, "端口设置", "代理端口不能重复（0 表示禁用）")
 				return false
 			}
 
