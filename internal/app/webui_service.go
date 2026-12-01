@@ -136,7 +136,7 @@ func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func())
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("更新 Web 面板异常", "err", r)
+				slog.Error("Web 面板异步操作异常", "panic", r)
 			}
 		}()
 
