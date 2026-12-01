@@ -188,7 +188,7 @@ func (t *KernelTuner) ReconcilePrivilege() {
 		return
 	}
 	if t.cfg.GetConfig().Config.Tun.Enable {
-		slog.Warn("当前无管理员权限，自动停用 TUN 模式")
+		slog.Warn("无管理员权限，已关闭 TUN")
 		t.cfg.Update(func(c *domain.TrayConfig) {
 			c.Config.Tun.Enable = false
 		})
