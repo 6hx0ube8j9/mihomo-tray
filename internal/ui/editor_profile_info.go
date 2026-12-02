@@ -37,10 +37,29 @@ type profileInfoEditorForm struct {
 	autoUpdateCB  *walk.CheckBox
 }
 
+func cleanLocalPath(raw string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), `"`))
+}
+
+func isShortcutFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	case ".url", ".lnk", ".website":
+		return true
+	default:
+		return false
+	}
+}
+
 func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
 	title := "添加配置文件"
 	if current.IsEdit {
 		title = "编辑配置"
+	}
+
+	isRemote := current.IsRemote
+	localPath := cleanLocalPath(current.FilePath)
+	if !current.IsEdit && !isRemote && localPath == "" {
+		isRemote = true
 	}
 
 	displayInterval := current.Interval
@@ -53,10 +72,10 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 	form := &profileInfoEditorForm{
 		title:           title,
 		isEdit:          current.IsEdit,
-		isRemote:        current.IsRemote,
-		remoteURL:       current.URL,
-		localPath:       current.FilePath,
-		initAutoUpdate:  current.IsRemote && current.AutoUpdate && current.Interval > 0,
+		isRemote:        isRemote,
+		remoteURL:       strings.TrimSpace(current.URL),
+		localPath:       localPath,
+		initAutoUpdate:  isRemote && current.AutoUpdate && current.Interval > 0,
 		displayInterval: displayInterval,
 		result:          current,
 	}
@@ -76,6 +95,17 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 func (f *profileInfoEditorForm) onReady(dlg *walk.Dialog) {
 	f.activeDlg = dlg
 	f.applyModeUI()
+
+	dlg.Starting().Attach(func() {
+		walk.App().Synchronize(func() {
+			f.syncRadioState()
+			if f.nameEdit != nil && f.nameEdit.Visible() && f.nameEdit.Enabled() {
+				f.nameEdit.SetFocus()
+				textLen := len([]rune(f.nameEdit.Text()))
+				f.nameEdit.SetTextSelection(0, textLen)
+			}
+		})
+	})
 }
 
 func (f *profileInfoEditorForm) widgets() []Widget {
@@ -145,9 +175,10 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Layout: HBox{MarginsZero: true},
 					Children: []Widget{
 						LineEdit{
-							AssignTo: &f.sourceEdit,
-							Text:     sourceText,
-							Enabled:  sourceEnabled,
+							AssignTo:          &f.sourceEdit,
+							Text:              sourceText,
+							Enabled:           sourceEnabled,
+							OnEditingFinished: f.onSourceEditingFinished,
 						},
 						PushButton{
 							AssignTo:  &f.sourceBtn,
@@ -172,13 +203,15 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Enabled:  f.isRemote,
 					Children: []Widget{
 						NumberEdit{
-							AssignTo: &f.intervalEdit,
-							Value:    float64(f.displayInterval),
-							MinValue: 1,
-							MaxValue: float64(domain.MaxUpdateInterval),
-							Decimals: 0,
-							MaxSize:  Size{Width: 44},
-							Enabled:  intervalInputEnabled,
+							AssignTo:           &f.intervalEdit,
+							Value:              float64(f.displayInterval),
+							MinValue:           1,
+							MaxValue:           float64(domain.MaxUpdateInterval),
+							Decimals:           0,
+							SpinButtonsVisible: true,
+							MinSize:            Size{Width: 64},
+							MaxSize:            Size{Width: 64},
+							Enabled:            intervalInputEnabled,
 						},
 						Label{
 							AssignTo: &f.unitLabel,
@@ -208,20 +241,24 @@ func (f *profileInfoEditorForm) switchMode(remote bool) {
 		if f.isRemote {
 			f.remoteURL = f.sourceEdit.Text()
 		} else {
-			f.localPath = f.sourceEdit.Text()
+			f.localPath = cleanLocalPath(f.sourceEdit.Text())
 		}
 	}
 	f.isRemote = remote
 	f.applyModeUI()
 }
 
-func (f *profileInfoEditorForm) applyModeUI() {
+func (f *profileInfoEditorForm) syncRadioState() {
 	if f.radioRemote != nil && f.radioRemote.Checked() != f.isRemote {
 		f.radioRemote.SetChecked(f.isRemote)
 	}
 	if f.radioLocal != nil && f.radioLocal.Checked() != !f.isRemote {
 		f.radioLocal.SetChecked(!f.isRemote)
 	}
+}
+
+func (f *profileInfoEditorForm) applyModeUI() {
+	f.syncRadioState()
 
 	sourceEnabled := !f.isEdit || f.isRemote
 	if f.isRemote {
@@ -274,6 +311,36 @@ func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
 	}
 }
 
+func (f *profileInfoEditorForm) onSourceEditingFinished() {
+	if f.isEdit || f.isRemote || f.sourceEdit == nil {
+		return
+	}
+	raw := f.sourceEdit.Text()
+	cleaned := cleanLocalPath(raw)
+	if cleaned != raw {
+		_ = f.sourceEdit.SetText(cleaned)
+	}
+	f.localPath = cleaned
+	f.tryAutoFillLocalName(cleaned)
+}
+
+func (f *profileInfoEditorForm) tryAutoFillLocalName(path string) {
+	if path == "" || isShortcutFile(path) || f.nameEdit == nil {
+		return
+	}
+	if strings.TrimSpace(f.nameEdit.Text()) != "" {
+		return
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return
+	}
+	base := filepath.Base(path)
+	if stem := strings.TrimSuffix(base, filepath.Ext(base)); stem != "" {
+		_ = f.nameEdit.SetText(stem)
+	}
+}
+
 func (f *profileInfoEditorForm) onSourceAction() {
 	if f.isRemote {
 		f.pasteURL()
@@ -308,37 +375,41 @@ func (f *profileInfoEditorForm) browseLocalFile() {
 	if !ok || selectedPath == "" {
 		return
 	}
-	f.localPath = selectedPath
+	cleaned := cleanLocalPath(selectedPath)
+	if isShortcutFile(cleaned) {
+		RunErrorDialog(f.activeDlg, f.title, "不支持导入快捷方式文件")
+		return
+	}
+	f.localPath = cleaned
 	if f.sourceEdit != nil {
-		_ = f.sourceEdit.SetText(selectedPath)
+		_ = f.sourceEdit.SetText(cleaned)
 	}
-	if f.nameEdit != nil && strings.TrimSpace(f.nameEdit.Text()) == "" {
-		base := filepath.Base(selectedPath)
-		_ = f.nameEdit.SetText(strings.TrimSuffix(base, filepath.Ext(base)))
-	}
+	f.tryAutoFillLocalName(cleaned)
 }
 
 func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
-	inputName := strings.TrimSpace(f.nameEdit.Text())
-	inputSource := strings.TrimSpace(f.sourceEdit.Text())
-
-	if inputName == "" {
-		f.nameEdit.SetFocus()
-		RunErrorDialog(dlg, f.title, "显示名称不能为空")
-		return false
+	if !f.isEdit && !f.isRemote {
+		f.onSourceEditingFinished()
 	}
 
-	f.result.Name = inputName
+	inputName := strings.TrimSpace(f.nameEdit.Text())
 	f.result.IsRemote = f.isRemote
 	f.result.IsEdit = f.isEdit
 
 	if f.isRemote {
-		if !netutil.IsValidHTTPURL(inputSource) {
+		inputURL := strings.TrimSpace(f.sourceEdit.Text())
+		if inputName == "" {
+			f.nameEdit.SetFocus()
+			RunErrorDialog(dlg, f.title, "显示名称不能为空")
+			return false
+		}
+		if !netutil.IsValidHTTPURL(inputURL) {
 			f.sourceEdit.SetFocus()
 			RunErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
 			return false
 		}
-		f.result.URL = inputSource
+		f.result.Name = inputName
+		f.result.URL = inputURL
 		f.result.FilePath = ""
 		f.result.AutoUpdate = f.autoUpdateCB.Checked()
 		f.result.Interval = int(f.intervalEdit.Value())
@@ -350,21 +421,39 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	f.result.Interval = 0
 
 	if f.isEdit {
+		if inputName == "" {
+			f.nameEdit.SetFocus()
+			RunErrorDialog(dlg, f.title, "显示名称不能为空")
+			return false
+		}
+		f.result.Name = inputName
 		f.result.FilePath = f.localPath
 		return true
 	}
 
-	if inputSource == "" {
+	inputPath := cleanLocalPath(f.sourceEdit.Text())
+	if inputPath == "" {
 		f.sourceEdit.SetFocus()
 		RunErrorDialog(dlg, f.title, "请选择本地配置文件")
 		return false
 	}
-	if fi, err := os.Stat(inputSource); err != nil || fi.IsDir() {
+	if isShortcutFile(inputPath) {
+		f.sourceEdit.SetFocus()
+		RunErrorDialog(dlg, f.title, "不支持导入快捷方式文件")
+		return false
+	}
+	if fi, err := os.Stat(inputPath); err != nil || fi.IsDir() {
 		f.sourceEdit.SetFocus()
 		RunErrorDialog(dlg, f.title, "文件路径无效或文件不存在")
 		return false
 	}
+	if inputName == "" {
+		f.nameEdit.SetFocus()
+		RunErrorDialog(dlg, f.title, "显示名称不能为空")
+		return false
+	}
 
-	f.result.FilePath = inputSource
+	f.result.Name = inputName
+	f.result.FilePath = inputPath
 	return true
 }
