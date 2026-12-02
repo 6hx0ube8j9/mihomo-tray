@@ -129,10 +129,8 @@ func (a *Application) handleUICommand(ctx context.Context, cmd domain.UICommand)
 	// --- 订阅与配置管理 (Domain: ProfileHub in actions_profile.go) ---
 	case domain.ActionOpenProfileManager:
 		a.handleOpenProfileManager(ctx, cmd)
-	case domain.ActionRequestAddLocal:
-		a.handleRequestAddLocal(ctx, cmd)
-	case domain.ActionRequestAddRemote:
-		a.handleRequestAddRemote(ctx, cmd)
+	case domain.ActionRequestAddProfile:
+		a.handleRequestAddProfile(ctx, cmd)
 	case domain.ActionEditProfileInfo:
 		a.handleEditProfileInfo(ctx, cmd)
 	case domain.ActionUpdateRemoteProfile:
