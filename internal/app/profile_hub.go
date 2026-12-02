@@ -155,7 +155,6 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 	if !ok || !p.IsRemote() {
 		return valErr
 	}
-	p = p.Clone()
 
 	fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -169,21 +168,22 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 	return nil
 }
 
-func (h *ProfileHub) ImportLocal(sourcePath string) (targetRelPath string, err error) {
-	if sourcePath == "" {
+func (h *ProfileHub) ImportLocal(displayName, sourcePath string) (targetRelPath string, err error) {
+	cleanSrc := strings.TrimSpace(sourcePath)
+	if cleanSrc == "" {
 		return "", nil
 	}
 
-	if err := h.ValidateSource(sourcePath); err != nil {
+	if err := h.ValidateSource(cleanSrc); err != nil {
 		return "", err
 	}
 
-	targetRelPath, _, err = h.cfg.SafeCopyUntrustedConfig(sourcePath)
+	targetRelPath, _, err = h.cfg.SafeCopyUntrustedConfig(cleanSrc)
 	if err != nil {
 		return "", err
 	}
 
-	h.cfg.RegisterNewProfile(targetRelPath)
+	h.cfg.RegisterNewProfile(targetRelPath, displayName)
 	slog.Info("导入本地配置成功", "path", targetRelPath)
 	return targetRelPath, nil
 }
@@ -239,7 +239,6 @@ func (h *ProfileHub) UpdateRemote(ctx context.Context, targetRelPath string) err
 	if !p.IsRemote() {
 		return errProfileURLEmpty
 	}
-	p = p.Clone()
 
 	h.setSyncStatus(targetRelPath, state.ProfileSyncUpdating)
 	defer h.setSyncStatus(targetRelPath, state.ProfileSyncIdle)
@@ -343,7 +342,6 @@ func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL st
 	if !p.IsRemote() {
 		return false, errProfileURLEmpty
 	}
-	p = p.Clone()
 
 	newAutoUpdate, newInterval = normalizeAutoUpdate(newAutoUpdate, newInterval)
 
