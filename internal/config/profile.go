@@ -123,7 +123,7 @@ func (m *Manager) SafeCopyUntrustedConfig(srcPath string) (string, bool, error) 
 	return finalRelPath, true, nil
 }
 
-func (m *Manager) RegisterNewProfile(relPath string) {
+func (m *Manager) RegisterNewProfile(relPath, displayName string) {
 	m.TryUpdate(func(cfg *domain.TrayConfig) bool {
 		for _, item := range cfg.Profiles.Items {
 			if item.Path == relPath {
@@ -131,11 +131,14 @@ func (m *Manager) RegisterNewProfile(relPath string) {
 			}
 		}
 
-		baseName := filepath.Base(relPath)
-		displayName := strings.TrimSuffix(baseName, filepath.Ext(baseName))
+		name := strings.TrimSpace(displayName)
+		if name == "" {
+			baseName := filepath.Base(relPath)
+			name = strings.TrimSuffix(baseName, filepath.Ext(baseName))
+		}
 
 		cfg.Profiles.Items = append(cfg.Profiles.Items, domain.ProfileItem{
-			Name: displayName,
+			Name: name,
 			Path: relPath,
 		})
 		return true
@@ -164,7 +167,9 @@ func (m *Manager) GetProfiles() []domain.ProfileItem {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	res := make([]domain.ProfileItem, len(m.data.Profiles.Items))
-	copy(res, m.data.Profiles.Items)
+	for i, p := range m.data.Profiles.Items {
+		res[i] = p.Clone()
+	}
 	return res
 }
 
@@ -173,7 +178,7 @@ func (m *Manager) GetProfileByPath(relPath string) (domain.ProfileItem, bool) {
 	defer m.mu.RUnlock()
 	for _, p := range m.data.Profiles.Items {
 		if p.Path == relPath {
-			return p, true
+			return p.Clone(), true
 		}
 	}
 	return domain.ProfileItem{}, false
