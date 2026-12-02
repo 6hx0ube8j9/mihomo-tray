@@ -28,11 +28,13 @@ type ControllerSettings struct {
 	CustomBrowserPath    string
 }
 
-// ProfileInfo 封装配置信息编辑弹窗的双向表单数据
+// ProfileInfo 封装配置添加/编辑弹窗的双向表单数据
 type ProfileInfo struct {
 	Name       string
 	URL        string
+	FilePath   string
 	IsRemote   bool
+	IsEdit     bool
 	AutoUpdate bool
 	Interval   int
 }
@@ -41,8 +43,7 @@ type ProfileInfo struct {
 const (
 	// 配置管理操作
 	ActionOpenProfileManager      = "OpenProfileManager"
-	ActionRequestAddLocal         = "RequestAddLocalProfile"
-	ActionRequestAddRemote        = "RequestAddRemoteProfile"
+	ActionRequestAddProfile       = "RequestAddProfile"
 	ActionEditProfileInfo         = "EditProfileInfo"
 	ActionUpdateRemoteProfile     = "UpdateRemoteProfile"
 	ActionUpdateAllRemoteProfiles = "UpdateAllRemoteProfiles"
