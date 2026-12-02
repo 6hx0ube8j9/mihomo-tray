@@ -343,27 +343,6 @@ func (e *Engine) ShowConfirm(origin domain.ActionOrigin, title, message string) 
 	return result
 }
 
-func (e *Engine) OpenYAMLFileDialog(origin domain.ActionOrigin) (string, bool) {
-	if e.modalMgr == nil || e.ctx.Err() != nil {
-		return "", false
-	}
-
-	const modalKey = "open_yaml_file_dialog"
-	var path string
-	var ok bool
-
-	e.RunOnUI(func() {
-		if !e.modalMgr.TryAcquire(modalKey) {
-			return
-		}
-		defer e.modalMgr.Release(modalKey)
-
-		path, ok = RunOpenYAMLFileDialog(e.ownerFor(origin))
-	})
-
-	return path, ok
-}
-
 func (e *Engine) ShowNotification(title, message string) {
 	if e.ctx.Err() != nil || e.Tray == nil {
 		return
