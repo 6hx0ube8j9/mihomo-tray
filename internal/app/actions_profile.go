@@ -57,32 +57,14 @@ func (a *Application) handleOpenProfileManager(_ context.Context, _ domain.UICom
 	}
 }
 
-func (a *Application) handleRequestAddLocal(ctx context.Context, _ domain.UICommand) {
+func (a *Application) handleRequestAddProfile(ctx context.Context, _ domain.UICommand) {
 	go func() {
 		if a.ui == nil {
 			return
 		}
-		path, ok := a.ui.OpenYAMLFileDialog(actionOriginFrom(ctx))
-		if !ok {
-			return
-		}
-
-		targetRelPath, err := a.ProfileHub.ImportLocal(path)
-		if err != nil {
-			a.notifyError(ctx, "导入配置", err)
-			return
-		}
-		a.handleProfileAdded(ctx, targetRelPath)
-	}()
-}
-
-func (a *Application) handleRequestAddRemote(ctx context.Context, _ domain.UICommand) {
-	go func() {
-		if a.ui == nil {
-			return
-		}
-		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), "添加远程订阅", domain.ProfileInfo{
+		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), domain.ProfileInfo{
 			IsRemote:   true,
+			IsEdit:     false,
 			AutoUpdate: false,
 			Interval:   domain.DefaultUpdateInterval,
 		})
@@ -90,10 +72,20 @@ func (a *Application) handleRequestAddRemote(ctx context.Context, _ domain.UICom
 			return
 		}
 
-		targetRelPath, err := a.ProfileHub.AddRemote(ctx, next.Name, next.URL, next.AutoUpdate, next.Interval)
-		if err != nil {
-			a.notifyError(ctx, "添加订阅", err)
-			return
+		var targetRelPath string
+		var err error
+		if next.IsRemote {
+			targetRelPath, err = a.ProfileHub.AddRemote(ctx, next.Name, next.URL, next.AutoUpdate, next.Interval)
+			if err != nil {
+				a.notifyError(ctx, "添加订阅", err)
+				return
+			}
+		} else {
+			targetRelPath, err = a.ProfileHub.ImportLocal(next.Name, next.FilePath)
+			if err != nil {
+				a.notifyError(ctx, "导入配置", err)
+				return
+			}
 		}
 		a.handleProfileAdded(ctx, targetRelPath)
 	}()
@@ -113,15 +105,18 @@ func (a *Application) handleEditProfileInfo(ctx context.Context, cmd domain.UICo
 		info := domain.ProfileInfo{
 			Name:     profile.Name,
 			IsRemote: isRemote,
+			IsEdit:   true,
 			Interval: domain.DefaultUpdateInterval,
 		}
 		if isRemote {
 			info.URL = profile.Remote.URL
 			info.AutoUpdate = profile.Remote.AutoUpdate
 			info.Interval = profile.Remote.Interval
+		} else {
+			info.FilePath = profile.Path
 		}
 
-		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), "编辑配置", info)
+		next, ok := a.ui.ShowProfileInfoEditor(actionOriginFrom(ctx), info)
 		if !ok {
 			return
 		}
