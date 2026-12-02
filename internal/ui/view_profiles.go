@@ -73,8 +73,7 @@ func (v *ProfileView) Declarative() []Widget {
 		Composite{
 			Layout: HBox{MarginsZero: true, Spacing: 12},
 			Children: []Widget{
-				PushButton{Text: "添加远程订阅", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestAddRemote, "") }},
-				PushButton{Text: "导入本地配置", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestAddLocal, "") }},
+				PushButton{Text: "添加配置文件", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestAddProfile, "") }},
 				PushButton{Text: "更改代理端口", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestEditPort, "") }},
 				PushButton{Text: "Web 面板设置", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestEditController, "") }},
 				HSpacer{},
