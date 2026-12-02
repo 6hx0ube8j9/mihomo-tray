@@ -169,7 +169,7 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 }
 
 func (h *ProfileHub) ImportLocal(displayName, sourcePath string) (targetRelPath string, err error) {
-	cleanSrc := strings.TrimSpace(sourcePath)
+	cleanSrc := strings.TrimSpace(strings.Trim(strings.TrimSpace(sourcePath), `"`))
 	if cleanSrc == "" {
 		return "", nil
 	}
@@ -394,7 +394,8 @@ func (h *ProfileHub) Delete(targetPath string) (wasActive bool, err error) {
 }
 
 func (h *ProfileHub) ValidateSource(sourcePath string) error {
-	absPath, err := filepath.Abs(strings.TrimSpace(sourcePath))
+	cleanSrc := strings.TrimSpace(strings.Trim(strings.TrimSpace(sourcePath), `"`))
+	absPath, err := filepath.Abs(cleanSrc)
 	if err != nil {
 		return err
 	}
