@@ -16,7 +16,7 @@ func ResolvePath(raw, baseDir string) string {
 	}
 
 	s = filepath.FromSlash(s)
-	if isRelativePath(s) {
+	if IsRelativePath(s) {
 		if base := strings.TrimSpace(baseDir); base != "" {
 			return filepath.Join(filepath.FromSlash(base), s)
 		}
@@ -32,7 +32,7 @@ func ToPortablePath(raw, baseDir string) string {
 		return ""
 	}
 
-	if portable, ok := relInsideBaseDir(ResolvePath(trimmed, baseDir), baseDir); ok {
+	if portable, ok := RelInsideBaseDir(ResolvePath(trimmed, baseDir), baseDir); ok {
 		return portable
 	}
 	return trimmed
@@ -64,6 +64,45 @@ func TrimQuotesAndSpace(s string) string {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
 	return s
+}
+
+// IsRelativePath reports whether p is a true relative path (neither absolute, rooted, nor volume-prefixed).
+func IsRelativePath(p string) bool {
+	if p == "" {
+		return false
+	}
+	p = filepath.FromSlash(p)
+	return !filepath.IsAbs(p) &&
+		filepath.VolumeName(p) == "" &&
+		!strings.HasPrefix(p, pathSep)
+}
+
+// RelInsideBaseDir returns a ".\..." path if targetPath is strictly inside baseDir.
+func RelInsideBaseDir(targetPath, baseDir string) (string, bool) {
+	base := strings.TrimSpace(baseDir)
+	if base == "" || targetPath == "" {
+		return "", false
+	}
+
+	absBase, err := filepath.Abs(filepath.FromSlash(base))
+	if err != nil {
+		return "", false
+	}
+	absTarget, err := filepath.Abs(filepath.FromSlash(targetPath))
+	if err != nil {
+		return "", false
+	}
+
+	prefix := absBase
+	if !strings.HasSuffix(prefix, pathSep) {
+		prefix += pathSep
+	}
+
+	if len(absTarget) <= len(prefix) || !strings.EqualFold(absTarget[:len(prefix)], prefix) {
+		return "", false
+	}
+
+	return "." + pathSep + absTarget[len(prefix):], true
 }
 
 func expandEnvVars(s string) string {
@@ -105,38 +144,4 @@ func expandEnvVars(s string) string {
 	}
 
 	return TrimQuotesAndSpace(sb.String())
-}
-
-func isRelativePath(p string) bool {
-	return p != "" &&
-		!filepath.IsAbs(p) &&
-		filepath.VolumeName(p) == "" &&
-		!strings.HasPrefix(p, pathSep)
-}
-
-func relInsideBaseDir(targetPath, baseDir string) (string, bool) {
-	base := strings.TrimSpace(baseDir)
-	if base == "" || targetPath == "" {
-		return "", false
-	}
-
-	absBase, err := filepath.Abs(filepath.FromSlash(base))
-	if err != nil {
-		return "", false
-	}
-	absTarget, err := filepath.Abs(filepath.FromSlash(targetPath))
-	if err != nil {
-		return "", false
-	}
-
-	prefix := absBase
-	if !strings.HasSuffix(prefix, pathSep) {
-		prefix += pathSep
-	}
-
-	if len(absTarget) <= len(prefix) || !strings.EqualFold(absTarget[:len(prefix)], prefix) {
-		return "", false
-	}
-
-	return "." + pathSep + absTarget[len(prefix):], true
 }
