@@ -109,6 +109,7 @@ func (f *profileInfoEditorForm) onReady(dlg *walk.Dialog) {
 		f.nameEdit.SetTextSelection(0, len([]rune(f.nameEdit.Text())))
 	})
 }
+
 func (f *profileInfoEditorForm) widgets() []Widget {
 	labelGap := Margins{Left: 6}
 
@@ -129,15 +130,15 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 								{
 									AssignTo:  &f.radioRemote,
 									Text:      "远程订阅",
-									MinSize:   Size{Width: 68},
-									MaxSize:   Size{Width: 68},
+									MinSize:   Size{Width: 70},
+									MaxSize:   Size{Width: 70},
 									OnClicked: func() { f.switchMode(true) },
 								},
 								{
 									AssignTo:  &f.radioLocal,
 									Text:      "本地导入",
-									MinSize:   Size{Width: 68},
-									MaxSize:   Size{Width: 68},
+									MinSize:   Size{Width: 70},
+									MaxSize:   Size{Width: 70},
 									OnClicked: func() { f.switchMode(false) },
 								},
 							},
@@ -158,22 +159,22 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 						},
 						Composite{
 							Layout:  HBox{MarginsZero: true, Spacing: 4},
-							MinSize: Size{Width: 114},
-							MaxSize: Size{Width: 114},
+							MinSize: Size{Width: 120},
+							MaxSize: Size{Width: 120},
 							Children: []Widget{
 								CheckBox{
 									AssignTo:         &f.autoUpdateCB,
 									Text:             "自动更新",
 									Checked:          f.initAutoUpdate,
-									MinSize:          Size{Width: 66},
-									MaxSize:          Size{Width: 66},
+									MinSize:          Size{Width: 68},
+									MaxSize:          Size{Width: 68},
 									OnCheckedChanged: f.syncIntervalInputEnabled,
 								},
 								LineEdit{
 									AssignTo: &f.intervalEdit,
 									Text:     fmt.Sprintf("%d 天", f.displayInterval),
-									MinSize:  Size{Width: 44},
-									MaxSize:  Size{Width: 44},
+									MinSize:  Size{Width: 48},
+									MaxSize:  Size{Width: 48},
 								},
 							},
 						},
