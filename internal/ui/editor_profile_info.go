@@ -118,7 +118,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Enabled: !f.isEdit,
 				},
 				Composite{
-					Layout:  HBox{MarginsZero: true},
+					Layout:  HBox{MarginsZero: true, Spacing: 2},
 					Enabled: !f.isEdit,
 					Children: []Widget{
 						RadioButtonGroup{
@@ -149,6 +149,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 							AssignTo: &f.nameEdit,
 							Text:     f.result.Name,
 						},
+						HSpacer{Size: 6},
 						CheckBox{
 							AssignTo:         &f.autoUpdateCB,
 							Text:             "自动更新",
@@ -186,6 +187,8 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 						PushButton{
 							AssignTo:  &f.sourceBtn,
 							Text:      "粘贴",
+							MinSize:   Size{Width: 44},
+							MaxSize:   Size{Width: 44},
 							OnClicked: f.onSourceAction,
 						},
 					},
