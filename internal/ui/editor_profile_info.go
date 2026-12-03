@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/tailscale/walk"
@@ -24,15 +26,14 @@ type profileInfoEditorForm struct {
 	result          domain.ProfileInfo
 	activeDlg       *walk.Dialog
 
-	radioRemote   *walk.RadioButton
-	radioLocal    *walk.RadioButton
-	nameEdit      *walk.LineEdit
-	sourceLabel   *walk.Label
-	sourceEdit    *walk.LineEdit
-	sourceBtn     *walk.PushButton
-	intervalEdit  *walk.NumberEdit
-	unitLabel     *walk.Label
-	autoUpdateCB  *walk.CheckBox
+	radioRemote  *walk.RadioButton
+	radioLocal   *walk.RadioButton
+	nameEdit     *walk.LineEdit
+	sourceLabel  *walk.Label
+	sourceEdit   *walk.LineEdit
+	sourceBtn    *walk.PushButton
+	intervalEdit *walk.LineEdit
+	autoUpdateCB *walk.CheckBox
 }
 
 func cleanLocalPath(raw string) string {
@@ -107,8 +108,9 @@ func (f *profileInfoEditorForm) onReady(dlg *walk.Dialog) {
 		f.nameEdit.SetTextSelection(0, len([]rune(f.nameEdit.Text())))
 	})
 }
-
 func (f *profileInfoEditorForm) widgets() []Widget {
+	labelGap := Margins{Left: 6}
+
 	return []Widget{
 		Composite{
 			Layout: Grid{Columns: 2, MarginsZero: true},
@@ -118,7 +120,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Enabled: !f.isEdit,
 				},
 				Composite{
-					Layout:  HBox{MarginsZero: true, Spacing: 2},
+					Layout:  HBox{Margins: labelGap, Spacing: 2},
 					Enabled: !f.isEdit,
 					Children: []Widget{
 						RadioButtonGroup{
@@ -143,7 +145,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{MarginsZero: true, Spacing: 12},
+					Layout: HBox{Margins: labelGap, Spacing: 12},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
@@ -158,20 +160,12 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 									Checked:          f.initAutoUpdate,
 									OnCheckedChanged: f.syncIntervalInputEnabled,
 								},
-								NumberEdit{
-									AssignTo:           &f.intervalEdit,
-									Value:              float64(f.displayInterval),
-									MinValue:           1,
-									MaxValue:           float64(domain.MaxUpdateInterval),
-									Decimals:           0,
-									SpinButtonsVisible: true,
-									MinSize:            Size{Width: 54},
-									MaxSize:            Size{Width: 54},
-								},
-								HSpacer{Size: 4},
-								Label{
-									AssignTo: &f.unitLabel,
-									Text:     "天",
+								LineEdit{
+									AssignTo:         &f.intervalEdit,
+									Text:             fmt.Sprintf("%d 天", f.displayInterval),
+									MinSize:          Size{Width: 54},
+									MaxSize:          Size{Width: 54},
+									OnFocusedChanged: f.onIntervalFocusedChanged,
 								},
 							},
 						},
@@ -183,7 +177,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text:     "订阅链接",
 				},
 				Composite{
-					Layout: HBox{MarginsZero: true},
+					Layout: HBox{Margins: labelGap},
 					Children: []Widget{
 						LineEdit{
 							AssignTo:          &f.sourceEdit,
@@ -202,6 +196,37 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 			},
 		},
 	}
+}
+
+func parseIntervalText(raw string, fallback int) int {
+	cleaned := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "天"))
+	v, err := strconv.Atoi(cleaned)
+	if err != nil || v < 1 {
+		v = fallback
+	}
+	if v < 1 {
+		return 1
+	}
+	if v > domain.MaxUpdateInterval {
+		return domain.MaxUpdateInterval
+	}
+	return v
+}
+
+func (f *profileInfoEditorForm) onIntervalFocusedChanged() {
+	if f.intervalEdit.Focused() {
+		raw := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(f.intervalEdit.Text()), "天"))
+		_ = f.intervalEdit.SetText(raw)
+		f.intervalEdit.SetTextSelection(0, len([]rune(raw)))
+		return
+	}
+	v := parseIntervalText(f.intervalEdit.Text(), f.displayInterval)
+	f.displayInterval = v
+	_ = f.intervalEdit.SetText(fmt.Sprintf("%d 天", v))
+}
+
+func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
+	f.intervalEdit.SetEnabled(f.isRemote && f.autoUpdateCB.Checked())
 }
 
 func (f *profileInfoEditorForm) switchMode(remote bool) {
@@ -350,7 +375,7 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 			RunErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
 			return false
 		}
-		interval := int(f.intervalEdit.Value())
+		interval := parseIntervalText(f.intervalEdit.Text(), f.displayInterval)
 		if interval < 1 {
 			interval = 1
 		} else if interval > domain.MaxUpdateInterval {
