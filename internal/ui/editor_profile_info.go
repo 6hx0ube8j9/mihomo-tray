@@ -143,7 +143,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{MarginsZero: true},
+					Layout: HBox{MarginsZero: true, Spacing: 16},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
@@ -182,13 +182,14 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Children: []Widget{
 						LineEdit{
 							AssignTo:          &f.sourceEdit,
+							OnTextChanged:     f.onSourceTextChanged,
 							OnEditingFinished: f.onSourceEditingFinished,
 						},
 						PushButton{
 							AssignTo:  &f.sourceBtn,
 							Text:      "粘贴",
-							MinSize:   Size{Width: 44},
-							MaxSize:   Size{Width: 44},
+							MinSize:   Size{Width: 48},
+							MaxSize:   Size{Width: 48},
 							OnClicked: f.onSourceAction,
 						},
 					},
@@ -361,4 +362,15 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	f.result.AutoUpdate = false
 	f.result.Interval = 0
 	return true
+}
+
+func (f *profileInfoEditorForm) onSourceTextChanged() {
+	if f.isEdit || f.isRemote {
+		return
+	}
+	cleaned := cleanLocalPath(f.sourceEdit.Text())
+	f.localPath = cleaned
+	if _, errMsg := validateLocalPath(cleaned); errMsg == "" {
+		f.tryAutoFillLocalName(cleaned)
+	}
 }
