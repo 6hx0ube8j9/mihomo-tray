@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"mihomo-tray/internal/domain"
-	"mihomo-tray/internal/fs"
+	"mihomo-tray/internal/fsutil"
 )
 
 // debugLogFullURL controls whether to emit DEBUG logs with full unredacted subscription URLs.
