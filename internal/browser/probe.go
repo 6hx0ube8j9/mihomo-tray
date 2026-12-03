@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"mihomo-tray/internal/fsutil"
 )
 
 const (
@@ -107,12 +109,12 @@ var (
 )
 
 func IsExecutable(exePath, baseDir string) bool {
-	_, ok := statExecutable(ResolvePath(exePath, baseDir))
+	_, ok := statExecutable(fsutil.ResolvePath(exePath, baseDir))
 	return ok
 }
 
 func IsChromium(exePath, baseDir string) bool {
-	resolved := ResolvePath(exePath, baseDir)
+	resolved := fsutil.ResolvePath(exePath, baseDir)
 	fi, ok := statExecutable(resolved)
 	if !ok {
 		return false
@@ -164,27 +166,24 @@ func DetectChromium() (path, dataDir string) {
 // standard browsers map to their short tag, portable/relative paths hash the relative path
 // so cache survives drive-letter changes, and external custom paths derive a prefix+hash name.
 func ResolveDataDir(exePath, baseDir string) string {
-	trimmed := trimQuotesAndSpace(exePath)
-	resolved := ResolvePath(trimmed, baseDir)
+	trimmed := fsutil.TrimQuotesAndSpace(exePath)
+	resolved := fsutil.ResolvePath(trimmed, baseDir)
 	if resolved == "" {
 		return ""
 	}
 
-	cleanPath := filepath.Clean(resolved)
-	if tag, ok := matchStandardChromium(cleanPath); ok {
+	if tag, ok := matchStandardChromium(resolved); ok {
 		return tag
 	}
 
-	hashKey := cleanPath
-	if portable, ok := relInsideBaseDir(cleanPath, baseDir); ok {
+	hashKey := resolved
+	if portable, ok := fsutil.RelInsideBaseDir(resolved, baseDir); ok {
 		hashKey = portable
-	} else if !strings.Contains(trimmed, "%") {
-		if slashNormalized := filepath.FromSlash(trimmed); isRelativePath(slashNormalized) {
-			hashKey = filepath.Clean(slashNormalized)
-		}
+	} else if !strings.Contains(trimmed, "%") && fsutil.IsRelativePath(trimmed) {
+		hashKey = filepath.Clean(trimmed)
 	}
 
-	prefix := sanitizePrefix(cleanPath)
+	prefix := sanitizePrefix(resolved)
 	sum := sha256.Sum256([]byte(strings.ToLower(hashKey)))
 
 	var hexBuf [16]byte
