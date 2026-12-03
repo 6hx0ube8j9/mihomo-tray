@@ -237,7 +237,7 @@ func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetc
 		return nil, ErrRemoteHTML
 	}
 
-	tmpName, err := fs.SaveTempWithLimit(m.ProfilesDirAbs(), "sub_*.tmp", resp.Body, domain.MaxProfileBytes)
+	tmpName, err := fsutil.SaveTempWithLimit(m.ProfilesDirAbs(), "sub_*.tmp", resp.Body, domain.MaxProfileBytes)
 	if err != nil {
 		return nil, &nonFallbackError{err: fmt.Errorf("保存临时文件失败: %w", err)}
 	}
@@ -295,7 +295,7 @@ func (m *Manager) CommitRemoteProfile(tempPath string, targetRelPath string, ite
 	}
 
 	targetAbs := m.GetProfileAbsPath(targetRelPath)
-	if err := fs.ReplaceAtomic(tempPath, targetAbs); err != nil {
+	if err := fsutil.ReplaceAtomic(tempPath, targetAbs); err != nil {
 		return fmt.Errorf("更新配置失败: %w", err)
 	}
 
