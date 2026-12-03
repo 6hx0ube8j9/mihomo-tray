@@ -32,23 +32,23 @@ func RunEditor(owner walk.Form, cfg EditorConfig) bool {
 
 	var dlg *walk.Dialog
 	var acceptPB, cancelPB *walk.PushButton
-	var isAccepted bool
 
 	submit := func() {
 		if cfg.OnAccept != nil && !cfg.OnAccept(dlg) {
 			return
 		}
-		isAccepted = true
 		dlg.Accept()
 	}
 
 	btnSize := Size{Width: 80, Height: 26}
 	layoutChildren := make([]Widget, 0, len(cfg.Widgets)+2)
 	layoutChildren = append(layoutChildren, cfg.Widgets...)
+	if cfg.MinHeight > 0 {
+		layoutChildren = append(layoutChildren, VSpacer{})
+	}
 	layoutChildren = append(layoutChildren,
-		VSpacer{},
 		Composite{
-			Layout: HBox{MarginsZero: true, Spacing: 10},
+			Layout: HBox{Margins: Margins{Top: 4}, Spacing: 10},
 			Children: []Widget{
 				HSpacer{},
 				PushButton{
@@ -103,30 +103,54 @@ func RunEditor(owner walk.Form, cfg EditorConfig) bool {
 	}
 	dlg.SetSuspended(false)
 
-	center := func() {
-		var ownerHwnd uintptr
+	visibleOwnerHwnd := func() uintptr {
 		if owner != nil && owner.Visible() {
-			ownerHwnd = uintptr(owner.Handle())
+			return uintptr(owner.Handle())
 		}
-		sys.CenterWindowOnOwner(uintptr(dlg.Handle()), ownerHwnd)
+		return 0
+	}
+
+	center := func() {
+		sys.CenterWindowOnOwner(uintptr(dlg.Handle()), visibleOwnerHwnd())
 	}
 
 	center()
 
-	// With FixedSize: true, walk may defer final height calculation (e.g. VSpacer)
-	// past Starting(); re-centering on SizeChanged prevents a downward visual offset.
-	dlg.Starting().Attach(center)
-	dlg.SizeChanged().Attach(center)
+	var sizeChangedHandle int
+	autoCenterActive := true
+	stopAutoCenter := func() {
+		if !autoCenterActive {
+			return
+		}
+		autoCenterActive = false
+		dlg.SizeChanged().Detach(sizeChangedHandle)
+	}
+
+	// With FixedSize: true, walk may defer final height calculation past initial layout;
+	// re-centering on SizeChanged only during startup prevents a downward visual offset
+	// without snapping back when dragged across different-DPI monitors.
+	sizeChangedHandle = dlg.SizeChanged().Attach(func() {
+		if !autoCenterActive {
+			return
+		}
+		center()
+	})
+	dlg.Starting().Attach(func() {
+		if app := walk.App(); app != nil {
+			app.Synchronize(stopAutoCenter)
+		} else {
+			stopAutoCenter()
+		}
+	})
+	defer stopAutoCenter()
 
 	dlg.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
-		if owner != nil && owner.Visible() {
-			sys.ActivateWindow(uintptr(owner.Handle()))
+		if hwnd := visibleOwnerHwnd(); hwnd != 0 {
+			sys.ActivateWindow(hwnd)
 			return
 		}
 		sys.ActivateWindow(hActive)
 	})
 
-	dlg.Run()
-
-	return isAccepted
+	return dlg.Run() == walk.DlgCmdOK
 }
