@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 
 	"mihomo-tray/internal/domain"
-	"mihomo-tray/internal/fs"
+	"mihomo-tray/internal/fsutil"
 )
 
 func PrepareRuntimeYAML(cfg domain.TrayConfig, relPath string, baseDir string) (*ComposeResult, error) {
