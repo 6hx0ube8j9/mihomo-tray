@@ -62,7 +62,7 @@ func parseIntervalText(raw string, fallback int) int {
 	if err != nil || v < 1 {
 		v = fallback
 	}
-	return min(max(v, 1), domain.MaxUpdateInterval)
+	return domain.NormalizeUpdateInterval(v)
 }
 
 func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
@@ -77,10 +77,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 		isRemote = true
 	}
 
-	displayInterval := domain.DefaultUpdateInterval
-	if current.Interval >= 1 {
-		displayInterval = min(current.Interval, domain.MaxUpdateInterval)
-	}
+    autoUpdate, displayInterval := domain.NormalizeAutoUpdate(isRemote && current.AutoUpdate, current.Interval)
 
 	form := &profileInfoEditorForm{
 		title:           title,
@@ -88,7 +85,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 		isRemote:        isRemote,
 		remoteURL:       strings.TrimSpace(current.URL),
 		localPath:       localPath,
-		initAutoUpdate:  isRemote && current.AutoUpdate && current.Interval > 0,
+		initAutoUpdate:  autoUpdate,
 		displayInterval: displayInterval,
 		result:          current,
 	}
@@ -293,8 +290,7 @@ func (f *profileInfoEditorForm) tryAutoFillLocalName(path string) {
 	if strings.TrimSpace(f.nameEdit.Text()) != "" {
 		return
 	}
-	base := filepath.Base(path)
-	if stem := strings.TrimSuffix(base, filepath.Ext(base)); stem != "" {
+	if stem := fsutil.FileStem(path); stem != "" {
 		_ = f.nameEdit.SetText(stem)
 	}
 }
@@ -322,8 +318,11 @@ func (f *profileInfoEditorForm) pasteURL() {
 	if err != nil {
 		return
 	}
-	firstLine, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	if firstLine = strings.TrimSpace(firstLine); firstLine == "" {
+	firstLine := strings.TrimSpace(text)
+	if i := strings.IndexAny(firstLine, "\r\n"); i >= 0 {
+		firstLine = strings.TrimSpace(firstLine[:i])
+	}
+	if firstLine == "" {
 		return
 	}
 	f.remoteURL = firstLine
