@@ -122,7 +122,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Enabled: !f.isEdit,
 				},
 				Composite{
-					Layout:  HBox{Margins: labelGap, Spacing: 2},
+					Layout:  HBox{Margins: labelGap, SpacingZero: true},
 					Enabled: !f.isEdit,
 					Children: []Widget{
 						RadioButtonGroup{
@@ -130,11 +130,15 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 								{
 									AssignTo:  &f.radioRemote,
 									Text:      "远程订阅",
+									MinSize:   Size{Width: 68},
+									MaxSize:   Size{Width: 68},
 									OnClicked: func() { f.switchMode(true) },
 								},
 								{
 									AssignTo:  &f.radioLocal,
 									Text:      "本地导入",
+									MinSize:   Size{Width: 68},
+									MaxSize:   Size{Width: 68},
 									OnClicked: func() { f.switchMode(false) },
 								},
 							},
@@ -147,7 +151,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{Margins: labelGap, Spacing: 12},
+					Layout: HBox{Margins: labelGap, Spacing: 16},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
@@ -158,21 +162,17 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 							Children: []Widget{
 								CheckBox{
 									AssignTo:         &f.autoUpdateCB,
+									Text:             "自动更新",
 									Checked:          f.initAutoUpdate,
-									MinSize:          Size{Width: 18},
-									MaxSize:          Size{Width: 18},
+									MinSize:          Size{Width: 68},
+									MaxSize:          Size{Width: 68},
 									OnCheckedChanged: f.syncIntervalInputEnabled,
 								},
-								Label{
-									AssignTo: &f.autoUpdateLabel,
-									Text:     "自动更新",
-								},
-								HSpacer{Size: 2},
 								LineEdit{
 									AssignTo: &f.intervalEdit,
 									Text:     fmt.Sprintf("%d 天", f.displayInterval),
-									MinSize:  Size{Width: 46},
-									MaxSize:  Size{Width: 46},
+									MinSize:  Size{Width: 44},
+									MaxSize:  Size{Width: 44},
 								},
 							},
 						},
