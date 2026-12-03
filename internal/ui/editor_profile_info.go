@@ -150,7 +150,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{Margins: labelGap, Spacing: 32},
+					Layout: HBox{Margins: labelGap, Spacing: 30},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
