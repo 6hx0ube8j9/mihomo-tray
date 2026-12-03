@@ -17,23 +17,43 @@ type profileInfoEditorForm struct {
 	title           string
 	isEdit          bool
 	isRemote        bool
-	initLocalPath   string
-	initRemoteURL   string
+	remoteURL       string
+	localPath       string
 	initAutoUpdate  bool
 	displayInterval int
 	result          domain.ProfileInfo
 	activeDlg       *walk.Dialog
 
-	nameEdit     *walk.LineEdit
-	radioLocal   *walk.RadioButton
-	localEdit    *walk.LineEdit
-	browseBtn    *walk.PushButton
-	radioRemote  *walk.RadioButton
-	remoteEdit   *walk.LineEdit
-	pasteBtn     *walk.PushButton
-	autoUpdateCB *walk.CheckBox
-	intervalEdit *walk.NumberEdit
-	unitLabel    *walk.Label
+	radioRemote   *walk.RadioButton
+	radioLocal    *walk.RadioButton
+	nameEdit      *walk.LineEdit
+	sourceLabel   *walk.Label
+	sourceEdit    *walk.LineEdit
+	sourceBtn     *walk.PushButton
+	intervalLabel *walk.Label
+	intervalEdit  *walk.NumberEdit
+	unitLabel     *walk.Label
+	autoUpdateCB  *walk.CheckBox
+}
+
+func cleanLocalPath(raw string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), `"`))
+}
+
+func validateLocalPath(raw string) (string, string) {
+	cleaned := cleanLocalPath(raw)
+	if cleaned == "" {
+		return "", "请选择本地配置文件"
+	}
+	switch strings.ToLower(filepath.Ext(cleaned)) {
+	case ".url", ".lnk", ".website":
+		return "", "不支持导入快捷方式文件"
+	}
+	fi, err := os.Stat(cleaned)
+	if err != nil || fi.IsDir() {
+		return "", "文件路径无效或文件不存在"
+	}
+	return cleaned, ""
 }
 
 func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
@@ -59,8 +79,8 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 		title:           title,
 		isEdit:          current.IsEdit,
 		isRemote:        isRemote,
-		initLocalPath:   localPath,
-		initRemoteURL:   strings.TrimSpace(current.URL),
+		remoteURL:       strings.TrimSpace(current.URL),
+		localPath:       localPath,
 		initAutoUpdate:  isRemote && current.AutoUpdate && current.Interval > 0,
 		displayInterval: displayInterval,
 		result:          current,
@@ -68,7 +88,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 
 	accepted := e.RunModalEditor(origin, "editor_profile_info", EditorConfig{
 		Title:         title,
-		Width:         450,
+		Width:         400,
 		AcceptBtnText: "确定",
 		OnReady:       form.onReady,
 		Widgets:       form.widgets(),
@@ -80,93 +100,79 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 
 func (f *profileInfoEditorForm) onReady(dlg *walk.Dialog) {
 	f.activeDlg = dlg
-	f.syncUI()
+	f.applyModeUI()
 
 	dlg.Starting().Attach(func() {
-		walk.App().Synchronize(func() {
-			f.syncUI()
-			if f.nameEdit.Visible() && f.nameEdit.Enabled() {
-				f.nameEdit.SetFocus()
-				f.nameEdit.SetTextSelection(0, len([]rune(f.nameEdit.Text())))
-			}
-		})
+		f.syncRadioState()
+		f.nameEdit.SetFocus()
+		f.nameEdit.SetTextSelection(0, len([]rune(f.nameEdit.Text())))
 	})
 }
 
 func (f *profileInfoEditorForm) widgets() []Widget {
 	return []Widget{
 		Composite{
-			Layout: Grid{Columns: 3, MarginsZero: true},
+			Layout: Grid{Columns: 2, MarginsZero: true},
 			Children: []Widget{
-				Composite{
-					Layout: HBox{Margins: Margins{Left: 18}},
-					Children: []Widget{
-						Label{
-							Text:      "显示名称",
-							Alignment: AlignHNearVCenter,
-						},
-					},
+				Label{
+					Text:    "选择类型",
+					Enabled: !f.isEdit,
 				},
 				Composite{
-					ColumnSpan: 2,
-					Layout:     HBox{MarginsZero: true},
+					Layout:  HBox{MarginsZero: true},
+					Enabled: !f.isEdit,
 					Children: []Widget{
-						LineEdit{
-							AssignTo: &f.nameEdit,
-							Text:     f.result.Name,
-							MinSize:  Size{Width: 150},
-							MaxSize:  Size{Width: 150},
+						RadioButtonGroup{
+							Buttons: []RadioButton{
+								{
+									AssignTo:  &f.radioRemote,
+									Text:      "远程订阅",
+									OnClicked: func() { f.switchMode(true) },
+								},
+								{
+									AssignTo:  &f.radioLocal,
+									Text:      "本地导入",
+									OnClicked: func() { f.switchMode(false) },
+								},
+							},
 						},
 						HSpacer{},
 					},
 				},
 
-				RadioButton{
-					AssignTo:  &f.radioLocal,
-					Text:      "本地导入",
-					Enabled:   !f.isEdit,
-					OnClicked: func() { f.switchMode(false) },
+				Label{
+					Text: "显示名称",
 				},
 				LineEdit{
-					AssignTo:          &f.localEdit,
-					Text:              f.initLocalPath,
-					OnEditingFinished: f.onLocalEditingFinished,
-				},
-				PushButton{
-					AssignTo:  &f.browseBtn,
-					Text:      "浏览",
-					MinSize:   Size{Width: 52},
-					MaxSize:   Size{Width: 52},
-					OnClicked: f.browseLocalFile,
+					AssignTo: &f.nameEdit,
+					Text:     f.result.Name,
 				},
 
-				RadioButton{
-					AssignTo:  &f.radioRemote,
-					Text:      "远程订阅",
-					Enabled:   !f.isEdit,
-					OnClicked: func() { f.switchMode(true) },
-				},
-				LineEdit{
-					AssignTo: &f.remoteEdit,
-					Text:     f.initRemoteURL,
-				},
-				PushButton{
-					AssignTo:  &f.pasteBtn,
-					Text:      "粘贴",
-					MinSize:   Size{Width: 52},
-					MaxSize:   Size{Width: 52},
-					OnClicked: f.pasteURL,
-				},
-
-				CheckBox{
-					AssignTo:         &f.autoUpdateCB,
-					Text:             "自动更新",
-					Checked:          f.initAutoUpdate,
-					OnCheckedChanged: f.syncUI,
+				Label{
+					AssignTo: &f.sourceLabel,
+					Text:     "订阅链接",
 				},
 				Composite{
-					ColumnSpan: 2,
-					Layout:     HBox{MarginsZero: true},
+					Layout: HBox{MarginsZero: true},
+					Children: []Widget{
+						LineEdit{
+							AssignTo:          &f.sourceEdit,
+							OnEditingFinished: f.onSourceEditingFinished,
+						},
+						PushButton{
+							AssignTo:  &f.sourceBtn,
+							Text:      "粘贴",
+							OnClicked: f.onSourceAction,
+						},
+					},
+				},
+
+				Label{
+					AssignTo: &f.intervalLabel,
+					Text:     "更新间隔",
+				},
+				Composite{
+					Layout:   HBox{MarginsZero: true},
 					Children: []Widget{
 						NumberEdit{
 							AssignTo:           &f.intervalEdit,
@@ -175,12 +181,18 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 							MaxValue:           float64(domain.MaxUpdateInterval),
 							Decimals:           0,
 							SpinButtonsVisible: true,
-							MinSize:            Size{Width: 64},
-							MaxSize:            Size{Width: 64},
+							MinSize:            Size{Width: 54},
+							MaxSize:            Size{Width: 54},
 						},
 						Label{
 							AssignTo: &f.unitLabel,
 							Text:     "天",
+						},
+						CheckBox{
+							AssignTo:         &f.autoUpdateCB,
+							Text:             "自动更新",
+							Checked:          f.initAutoUpdate,
+							OnCheckedChanged: f.syncIntervalInputEnabled,
 						},
 						HSpacer{},
 					},
@@ -194,43 +206,67 @@ func (f *profileInfoEditorForm) switchMode(remote bool) {
 	if f.isEdit || f.isRemote == remote {
 		return
 	}
+	if f.isRemote {
+		f.remoteURL = f.sourceEdit.Text()
+	} else {
+		f.localPath = cleanLocalPath(f.sourceEdit.Text())
+	}
 	f.isRemote = remote
-	f.syncUI()
+	f.applyModeUI()
 }
 
-func (f *profileInfoEditorForm) syncUI() {
-	f.radioLocal.SetChecked(!f.isRemote)
-	f.radioRemote.SetChecked(f.isRemote)
-
-	localActive := !f.isEdit && !f.isRemote
-	f.localEdit.SetEnabled(localActive)
-	f.browseBtn.SetEnabled(localActive)
-
-	remoteActive := f.isRemote
-	f.remoteEdit.SetEnabled(remoteActive)
-	f.pasteBtn.SetEnabled(remoteActive)
-
-	f.autoUpdateCB.SetEnabled(remoteActive)
-	intervalActive := remoteActive && f.autoUpdateCB.Checked()
-	f.intervalEdit.SetEnabled(intervalActive)
-	f.unitLabel.SetEnabled(intervalActive)
+func (f *profileInfoEditorForm) syncRadioState() {
+	if f.radioRemote.Checked() != f.isRemote {
+		f.radioRemote.SetChecked(f.isRemote)
+	}
+	if f.radioLocal.Checked() != !f.isRemote {
+		f.radioLocal.SetChecked(!f.isRemote)
+	}
 }
 
-func (f *profileInfoEditorForm) onLocalEditingFinished() {
+func (f *profileInfoEditorForm) applyModeUI() {
+	f.syncRadioState()
+
+	labelText, btnText, editText := "文件路径", "浏览", f.localPath
+	if f.isRemote {
+		labelText, btnText, editText = "订阅链接", "粘贴", f.remoteURL
+	}
+
+	sourceEnabled := !f.isEdit || f.isRemote
+	_ = f.sourceLabel.SetText(labelText)
+	f.sourceLabel.SetEnabled(sourceEnabled)
+	_ = f.sourceEdit.SetText(editText)
+	f.sourceEdit.SetEnabled(sourceEnabled)
+	_ = f.sourceBtn.SetText(btnText)
+	f.sourceBtn.SetEnabled(sourceEnabled)
+
+	f.intervalLabel.SetEnabled(f.isRemote)
+	f.autoUpdateCB.SetEnabled(f.isRemote)
+	f.syncIntervalInputEnabled()
+}
+
+func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
+	enabled := f.isRemote && f.autoUpdateCB.Checked()
+	f.intervalEdit.SetEnabled(enabled)
+	f.unitLabel.SetEnabled(enabled)
+}
+
+func (f *profileInfoEditorForm) onSourceEditingFinished() {
 	if f.isEdit || f.isRemote {
 		return
 	}
-	raw := f.localEdit.Text()
+	raw := f.sourceEdit.Text()
 	cleaned := cleanLocalPath(raw)
 	if cleaned != raw {
-		_ = f.localEdit.SetText(cleaned)
+		_ = f.sourceEdit.SetText(cleaned)
 	}
+	f.localPath = cleaned
 	if _, errMsg := validateLocalPath(cleaned); errMsg == "" {
-		f.fillNameFromPath(cleaned)
+		f.tryAutoFillLocalName(cleaned)
 	}
 }
 
-func (f *profileInfoEditorForm) fillNameFromPath(path string) {
+func (f *profileInfoEditorForm) tryAutoFillLocalName(path string) {
 	if strings.TrimSpace(f.nameEdit.Text()) != "" {
 		return
 	}
@@ -240,27 +276,17 @@ func (f *profileInfoEditorForm) fillNameFromPath(path string) {
 	}
 }
 
-func (f *profileInfoEditorForm) browseLocalFile() {
-	if f.isEdit || f.isRemote {
+func (f *profileInfoEditorForm) onSourceAction() {
+	if f.isRemote {
+		f.pasteURL()
 		return
 	}
-	selectedPath, ok := RunOpenYAMLFileDialog(f.activeDlg)
-	if !ok || selectedPath == "" {
-		return
+	if !f.isEdit {
+		f.browseLocalFile()
 	}
-	cleaned, errMsg := validateLocalPath(selectedPath)
-	if errMsg != "" {
-		RunErrorDialog(f.activeDlg, f.title, errMsg)
-		return
-	}
-	_ = f.localEdit.SetText(cleaned)
-	f.fillNameFromPath(cleaned)
 }
 
 func (f *profileInfoEditorForm) pasteURL() {
-	if !f.isRemote {
-		return
-	}
 	text, err := sys.ReadFromClipboard()
 	if err != nil {
 		return
@@ -272,20 +298,38 @@ func (f *profileInfoEditorForm) pasteURL() {
 	if text == "" {
 		return
 	}
-	_ = f.remoteEdit.SetText(text)
-	f.remoteEdit.SetFocus()
+	f.remoteURL = text
+	_ = f.sourceEdit.SetText(text)
+	f.sourceEdit.SetFocus()
+}
+
+func (f *profileInfoEditorForm) browseLocalFile() {
+	selectedPath, ok := RunOpenYAMLFileDialog(f.activeDlg)
+	if !ok || selectedPath == "" {
+		return
+	}
+	cleaned, errMsg := validateLocalPath(selectedPath)
+	if errMsg != "" {
+		RunErrorDialog(f.activeDlg, f.title, errMsg)
+		return
+	}
+	f.localPath = cleaned
+	_ = f.sourceEdit.SetText(cleaned)
+	f.tryAutoFillLocalName(cleaned)
 }
 
 func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	if !f.isEdit && !f.isRemote {
-		f.onLocalEditingFinished()
-		cleanedPath, errMsg := validateLocalPath(f.localEdit.Text())
+		f.onSourceEditingFinished()
+		cleanedPath, errMsg := validateLocalPath(f.sourceEdit.Text())
 		if errMsg != "" {
-			f.localEdit.SetFocus()
+			f.sourceEdit.SetFocus()
 			RunErrorDialog(dlg, f.title, errMsg)
 			return false
 		}
 		f.result.FilePath = cleanedPath
+	} else if !f.isRemote {
+		f.result.FilePath = f.localPath
 	}
 
 	inputName := strings.TrimSpace(f.nameEdit.Text())
@@ -297,12 +341,11 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 
 	f.result.Name = inputName
 	f.result.IsRemote = f.isRemote
-	f.result.IsEdit = f.isEdit
 
 	if f.isRemote {
-		inputURL := strings.TrimSpace(f.remoteEdit.Text())
+		inputURL := strings.TrimSpace(f.sourceEdit.Text())
 		if !netutil.IsValidHTTPURL(inputURL) {
-			f.remoteEdit.SetFocus()
+			f.sourceEdit.SetFocus()
 			RunErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
 			return false
 		}
@@ -323,24 +366,4 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	f.result.AutoUpdate = false
 	f.result.Interval = 0
 	return true
-}
-
-func cleanLocalPath(raw string) string {
-	return strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), `"`))
-}
-
-func validateLocalPath(raw string) (string, string) {
-	cleaned := cleanLocalPath(raw)
-	if cleaned == "" {
-		return "", "请选择本地配置文件"
-	}
-	switch strings.ToLower(filepath.Ext(cleaned)) {
-	case ".url", ".lnk", ".website":
-		return "", "不支持导入快捷方式文件"
-	}
-	fi, err := os.Stat(cleaned)
-	if err != nil || fi.IsDir() {
-		return "", "文件路径无效或文件不存在"
-	}
-	return cleaned, ""
 }
