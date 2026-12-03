@@ -109,7 +109,6 @@ func (f *profileInfoEditorForm) onReady(dlg *walk.Dialog) {
 		f.nameEdit.SetTextSelection(0, len([]rune(f.nameEdit.Text())))
 	})
 }
-
 func (f *profileInfoEditorForm) widgets() []Widget {
 	labelGap := Margins{Left: 6}
 
@@ -151,7 +150,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{Margins: labelGap, Spacing: 24},
+					Layout: HBox{Margins: labelGap, Spacing: 32},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
