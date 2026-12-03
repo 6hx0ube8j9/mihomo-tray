@@ -34,7 +34,6 @@ type profileInfoEditorForm struct {
 	sourceBtn    *walk.PushButton
 	intervalEdit *walk.LineEdit
 	autoUpdateCB *walk.CheckBox
-	autoUpdateLabel *walk.Label
 }
 
 func cleanLocalPath(raw string) string {
@@ -57,6 +56,18 @@ func validateLocalPath(raw string) (string, string) {
 	return cleaned, ""
 }
 
+func stripIntervalUnit(raw string) string {
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "天"))
+}
+
+func parseIntervalText(raw string, fallback int) int {
+	v, err := strconv.Atoi(stripIntervalUnit(raw))
+	if err != nil || v < 1 {
+		v = fallback
+	}
+	return min(max(v, 1), domain.MaxUpdateInterval)
+}
+
 func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
 	title := "添加配置文件"
 	if current.IsEdit {
@@ -69,11 +80,9 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 		isRemote = true
 	}
 
-	displayInterval := current.Interval
-	if displayInterval < 1 {
-		displayInterval = domain.DefaultUpdateInterval
-	} else if displayInterval > domain.MaxUpdateInterval {
-		displayInterval = domain.MaxUpdateInterval
+	displayInterval := domain.DefaultUpdateInterval
+	if current.Interval >= 1 {
+		displayInterval = min(current.Interval, domain.MaxUpdateInterval)
 	}
 
 	form := &profileInfoEditorForm{
@@ -207,24 +216,9 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 	}
 }
 
-func parseIntervalText(raw string, fallback int) int {
-	cleaned := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "天"))
-	v, err := strconv.Atoi(cleaned)
-	if err != nil || v < 1 {
-		v = fallback
-	}
-	if v < 1 {
-		return 1
-	}
-	if v > domain.MaxUpdateInterval {
-		return domain.MaxUpdateInterval
-	}
-	return v
-}
-
 func (f *profileInfoEditorForm) onIntervalFocusedChanged() {
 	if f.intervalEdit.Focused() {
-		raw := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(f.intervalEdit.Text()), "天"))
+		raw := stripIntervalUnit(f.intervalEdit.Text())
 		_ = f.intervalEdit.SetText(raw)
 		f.intervalEdit.SetTextSelection(0, len([]rune(raw)))
 		return
@@ -247,17 +241,12 @@ func (f *profileInfoEditorForm) switchMode(remote bool) {
 	f.applyModeUI()
 }
 
-func (f *profileInfoEditorForm) syncRadioState() {
-	if f.radioRemote.Checked() != f.isRemote {
-		f.radioRemote.SetChecked(f.isRemote)
-	}
-	if f.radioLocal.Checked() != !f.isRemote {
-		f.radioLocal.SetChecked(!f.isRemote)
-	}
-}
-
 func (f *profileInfoEditorForm) applyModeUI() {
-	f.syncRadioState()
+	if f.isRemote {
+		f.radioRemote.SetChecked(true)
+	} else {
+		f.radioLocal.SetChecked(true)
+	}
 
 	labelText, btnText, editText := "文件路径", "浏览", f.localPath
 	if f.isRemote {
@@ -280,6 +269,20 @@ func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
 	f.intervalEdit.SetEnabled(f.isRemote && f.autoUpdateCB.Checked())
 }
 
+func (f *profileInfoEditorForm) applyLocalSource(cleaned string) {
+	f.localPath = cleaned
+	if _, errMsg := validateLocalPath(cleaned); errMsg == "" {
+		f.tryAutoFillLocalName(cleaned)
+	}
+}
+
+func (f *profileInfoEditorForm) onSourceTextChanged() {
+	if f.isEdit || f.isRemote {
+		return
+	}
+	f.applyLocalSource(cleanLocalPath(f.sourceEdit.Text()))
+}
+
 func (f *profileInfoEditorForm) onSourceEditingFinished() {
 	if f.isEdit || f.isRemote {
 		return
@@ -289,10 +292,7 @@ func (f *profileInfoEditorForm) onSourceEditingFinished() {
 	if cleaned != raw {
 		_ = f.sourceEdit.SetText(cleaned)
 	}
-	f.localPath = cleaned
-	if _, errMsg := validateLocalPath(cleaned); errMsg == "" {
-		f.tryAutoFillLocalName(cleaned)
-	}
+	f.applyLocalSource(cleaned)
 }
 
 func (f *profileInfoEditorForm) tryAutoFillLocalName(path string) {
@@ -320,15 +320,12 @@ func (f *profileInfoEditorForm) pasteURL() {
 	if err != nil {
 		return
 	}
-	text = strings.TrimSpace(text)
-	if idx := strings.IndexAny(text, "\r\n"); idx >= 0 {
-		text = strings.TrimSpace(text[:idx])
-	}
-	if text == "" {
+	firstLine, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if firstLine = strings.TrimSpace(firstLine); firstLine == "" {
 		return
 	}
-	f.remoteURL = text
-	_ = f.sourceEdit.SetText(text)
+	f.remoteURL = firstLine
+	_ = f.sourceEdit.SetText(firstLine)
 	f.sourceEdit.SetFocus()
 }
 
@@ -350,7 +347,7 @@ func (f *profileInfoEditorForm) browseLocalFile() {
 func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	if !f.isEdit && !f.isRemote {
 		f.onSourceEditingFinished()
-		cleanedPath, errMsg := validateLocalPath(f.sourceEdit.Text())
+		cleanedPath, errMsg := validateLocalPath(f.localPath)
 		if errMsg != "" {
 			f.sourceEdit.SetFocus()
 			RunErrorDialog(dlg, f.title, errMsg)
@@ -378,16 +375,10 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 			RunErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
 			return false
 		}
-		interval := parseIntervalText(f.intervalEdit.Text(), f.displayInterval)
-		if interval < 1 {
-			interval = 1
-		} else if interval > domain.MaxUpdateInterval {
-			interval = domain.MaxUpdateInterval
-		}
 		f.result.URL = inputURL
 		f.result.FilePath = ""
 		f.result.AutoUpdate = f.autoUpdateCB.Checked()
-		f.result.Interval = interval
+		f.result.Interval = parseIntervalText(f.intervalEdit.Text(), f.displayInterval)
 		return true
 	}
 
@@ -395,15 +386,4 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	f.result.AutoUpdate = false
 	f.result.Interval = 0
 	return true
-}
-
-func (f *profileInfoEditorForm) onSourceTextChanged() {
-	if f.isEdit || f.isRemote {
-		return
-	}
-	cleaned := cleanLocalPath(f.sourceEdit.Text())
-	f.localPath = cleaned
-	if _, errMsg := validateLocalPath(cleaned); errMsg == "" {
-		f.tryAutoFillLocalName(cleaned)
-	}
 }
