@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"mihomo-tray/internal/domain"
-	"mihomo-tray/internal/fs"
+	"mihomo-tray/internal/fsutil"
 )
 
 const profileFileExt = ".yaml"
