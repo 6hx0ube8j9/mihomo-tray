@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"mihomo-tray/internal/domain"
-	"mihomo-tray/internal/fs"
+	"mihomo-tray/internal/fsutil"
 )
 
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
