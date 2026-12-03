@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 
-	"mihomo-tray/internal/browser"
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/state"
 	"mihomo-tray/internal/sys"
 )
@@ -32,7 +32,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 		}
 
 		next.WebOpenMode = domain.NormalizeWebOpenMode(next.WebOpenMode)
-		next.CustomBrowserPath = browser.ToPortablePath(next.CustomBrowserPath, a.Cfg.BaseDir())
+		next.CustomBrowserPath = fsutil.ToPortablePath(next.CustomBrowserPath, a.Cfg.BaseDir())
 
 		applyAppPrefs := func(c *domain.TrayConfig) {
 			c.General.RemoteWebUI = next.RemoteWebUI
