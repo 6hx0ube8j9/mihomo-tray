@@ -31,7 +31,7 @@ func WriteRuntimeYAML(yamlBytes []byte, baseDir string) (string, bool, error) {
 		return runtimeAbs, true, nil
 	}
 
-	if err := fs.WriteAtomic(runtimeAbs, yamlBytes); err != nil {
+	if err := fsutil.WriteAtomic(runtimeAbs, yamlBytes); err != nil {
 		return "", false, fmt.Errorf("write runtime config: %w", err)
 	}
 
