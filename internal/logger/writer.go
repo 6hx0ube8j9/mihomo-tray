@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 	"sync"
-
+	"time"
+	
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/fsutil"
 )
@@ -64,7 +64,7 @@ func (w *RollingLogWriter) rotate() {
 	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	w.file, _ = os.OpenFile(w.logPath, flags, 0666)
 	w.currSize = 0
-
+	
     if w.file != nil {
 		n, _ := w.file.Write(utf8BOM)
 		w.currSize += int64(n)
