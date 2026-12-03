@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mihomo-tray/internal/browser"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/sys"
 )
@@ -221,8 +222,8 @@ func (m *Manager) launchBrowserMode(baseDir string, customEnabled bool, customPa
 		return m.openSystemBrowser(finalURL)
 	}
 
-	resolvedPath := browser.ResolvePath(customPath, baseDir)
-	if !browser.IsExecutable(resolvedPath, baseDir) {
+	resolvedPath := fsutil.ResolvePath(customPath, baseDir)
+	if !browser.IsExecutable(resolvedPath, "") {
 		return fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 	}
 
@@ -304,11 +305,11 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 
 func resolveAppBrowser(baseDir string, customEnabled bool, customPath string) (browserPath, dirName string, err error) {
 	if customEnabled {
-		resolvedPath := browser.ResolvePath(customPath, baseDir)
-		if !browser.IsExecutable(resolvedPath, baseDir) {
+		resolvedPath := fsutil.ResolvePath(customPath, baseDir)
+		if !browser.IsExecutable(resolvedPath, "") {
 			return "", "", fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 		}
-		if browser.IsChromium(resolvedPath, baseDir) {
+		if browser.IsChromium(resolvedPath, "") {
 			return resolvedPath, browser.ResolveDataDir(customPath, baseDir), nil
 		}
 		slog.Warn("自定义浏览器不支持 App 模式，改用自动检测", "path", customPath)
