@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/netutil"
 	"mihomo-tray/internal/random"
 )
@@ -164,8 +165,7 @@ func applyProfileDefaults(prof *domain.ProfileManager, isTainted *bool) {
 func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 	trimmedName := strings.TrimSpace(item.Name)
 	if trimmedName == "" {
-		base := filepath.Base(item.Path)
-		trimmedName = strings.TrimSuffix(base, filepath.Ext(base))
+		trimmedName = fsutil.FileStem(item.Path)
 	}
 	if trimmedName != item.Name {
 		item.Name = trimmedName
@@ -187,16 +187,10 @@ func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 		*tainted = true
 	}
 
-	if item.Remote.Interval < 0 {
-		item.Remote.Interval = 0
-		*tainted = true
-	} else if item.Remote.Interval > domain.MaxUpdateInterval {
-		item.Remote.Interval = domain.MaxUpdateInterval
-		*tainted = true
-	}
-
-	if item.Remote.AutoUpdate && item.Remote.Interval == 0 {
-		item.Remote.AutoUpdate = false
+	autoUpdate, interval := domain.NormalizeAutoUpdate(item.Remote.AutoUpdate, item.Remote.Interval)
+	if autoUpdate != item.Remote.AutoUpdate || interval != item.Remote.Interval {
+		item.Remote.AutoUpdate = autoUpdate
+		item.Remote.Interval = interval
 		*tainted = true
 	}
 }
