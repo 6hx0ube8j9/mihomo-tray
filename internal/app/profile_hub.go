@@ -14,6 +14,7 @@ import (
 	"mihomo-tray/internal/config"
 	"mihomo-tray/internal/core"
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/state"
 )
 
@@ -24,7 +25,7 @@ const (
 
 var (
 	ErrProfileUpdating = errors.New("订阅正在更新，请稍后")
-	errProfileTooLarge = fmt.Errorf("文件大小超出限制 (%d MB)", domain.MaxProfileBytes/(1024*1024))
+	errProfileTooLarge = fmt.Errorf("%w (%d MB)", fsutil.ErrSizeLimitExceeded, domain.MaxProfileBytes/(1024*1024))
 )
 
 type ProfileUpdateFailure struct {
@@ -117,16 +118,6 @@ func (h *ProfileHub) getActiveProxyPort() string {
 	return ""
 }
 
-func normalizeAutoUpdate(autoUpdate bool, interval int) (bool, int) {
-	if interval < 1 {
-		return false, domain.DefaultUpdateInterval
-	}
-	if interval > domain.MaxUpdateInterval {
-		interval = domain.MaxUpdateInterval
-	}
-	return autoUpdate, interval
-}
-
 func logProfileFetchSuccess(msg, path string, usedDirectFallback bool) {
 	if usedDirectFallback {
 		slog.Info(msg, "path", path, "via", "direct")
@@ -169,7 +160,7 @@ func (h *ProfileHub) EnsureActiveValid(ctx context.Context) error {
 }
 
 func (h *ProfileHub) ImportLocal(displayName, sourcePath string) (targetRelPath string, err error) {
-	cleanSrc := strings.TrimSpace(strings.Trim(strings.TrimSpace(sourcePath), `"`))
+	cleanSrc := fsutil.ResolvePath(sourcePath, "")
 	if cleanSrc == "" {
 		return "", nil
 	}
@@ -204,7 +195,7 @@ func (h *ProfileHub) AddRemote(ctx context.Context, rawName, url string, autoUpd
 	}
 	defer h.releaseLock(targetRelPath)
 
-	autoUpdate, interval = normalizeAutoUpdate(autoUpdate, interval)
+	autoUpdate, interval = domain.NormalizeAutoUpdate(autoUpdate, interval)
 
 	newItem := domain.ProfileItem{
 		Name: safeName,
@@ -343,7 +334,7 @@ func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL st
 		return false, errProfileURLEmpty
 	}
 
-	newAutoUpdate, newInterval = normalizeAutoUpdate(newAutoUpdate, newInterval)
+	newAutoUpdate, newInterval = domain.NormalizeAutoUpdate(newAutoUpdate, newInterval)
 
 	if newName == p.Name && cleanURL == p.Remote.URL && newAutoUpdate == p.Remote.AutoUpdate && newInterval == p.Remote.Interval {
 		return false, nil
@@ -394,7 +385,10 @@ func (h *ProfileHub) Delete(targetPath string) (wasActive bool, err error) {
 }
 
 func (h *ProfileHub) ValidateSource(sourcePath string) error {
-	cleanSrc := strings.TrimSpace(strings.Trim(strings.TrimSpace(sourcePath), `"`))
+	cleanSrc := fsutil.ResolvePath(sourcePath, "")
+	if cleanSrc == "" {
+		return config.ErrProfilePathEmpty
+	}
 	absPath, err := filepath.Abs(cleanSrc)
 	if err != nil {
 		return err
