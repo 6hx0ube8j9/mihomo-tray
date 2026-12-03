@@ -66,6 +66,18 @@ func TrimQuotesAndSpace(s string) string {
 	return s
 }
 
+// FileStem returns the base filename without its extension.
+func FileStem(path string) string {
+	if path == "" {
+		return ""
+	}
+	base := filepath.Base(filepath.FromSlash(path))
+	if base == "." || base == ".." || base == pathSep {
+		return ""
+	}
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
 // IsRelativePath reports whether p is a true relative path (neither absolute, rooted, nor volume-prefixed).
 func IsRelativePath(p string) bool {
 	if p == "" {
