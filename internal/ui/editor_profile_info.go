@@ -11,6 +11,7 @@ import (
 	. "github.com/tailscale/walk/declarative"
 
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/netutil"
 	"mihomo-tray/internal/sys"
 )
@@ -36,24 +37,20 @@ type profileInfoEditorForm struct {
 	autoUpdateCB *walk.CheckBox
 }
 
-func cleanLocalPath(raw string) string {
-	return strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), `"`))
-}
-
 func validateLocalPath(raw string) (string, string) {
-	cleaned := cleanLocalPath(raw)
-	if cleaned == "" {
+	resolved := fsutil.ResolvePath(raw, "")
+	if resolved == "" {
 		return "", "请选择本地配置文件"
 	}
-	switch strings.ToLower(filepath.Ext(cleaned)) {
+	switch strings.ToLower(filepath.Ext(resolved)) {
 	case ".url", ".lnk", ".website":
 		return "", "不支持导入快捷方式文件"
 	}
-	fi, err := os.Stat(cleaned)
+	fi, err := os.Stat(resolved)
 	if err != nil || fi.IsDir() {
 		return "", "文件路径无效或文件不存在"
 	}
-	return cleaned, ""
+	return resolved, ""
 }
 
 func stripIntervalUnit(raw string) string {
@@ -75,7 +72,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 	}
 
 	isRemote := current.IsRemote
-	localPath := cleanLocalPath(current.FilePath)
+	localPath := fsutil.TrimQuotesAndSpace(current.FilePath)
 	if !current.IsEdit && !isRemote && localPath == "" {
 		isRemote = true
 	}
@@ -235,7 +232,7 @@ func (f *profileInfoEditorForm) switchMode(remote bool) {
 	if f.isRemote {
 		f.remoteURL = f.sourceEdit.Text()
 	} else {
-		f.localPath = cleanLocalPath(f.sourceEdit.Text())
+		f.localPath = fsutil.TrimQuotesAndSpace(f.sourceEdit.Text())
 	}
 	f.isRemote = remote
 	f.applyModeUI()
@@ -269,18 +266,17 @@ func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
 	f.intervalEdit.SetEnabled(f.isRemote && f.autoUpdateCB.Checked())
 }
 
-func (f *profileInfoEditorForm) applyLocalSource(cleaned string) {
-	f.localPath = cleaned
-	if _, errMsg := validateLocalPath(cleaned); errMsg == "" {
-		f.tryAutoFillLocalName(cleaned)
-	}
-}
-
 func (f *profileInfoEditorForm) onSourceTextChanged() {
 	if f.isEdit || f.isRemote {
 		return
 	}
-	f.applyLocalSource(cleanLocalPath(f.sourceEdit.Text()))
+	f.localPath = fsutil.TrimQuotesAndSpace(f.sourceEdit.Text())
+	if strings.TrimSpace(f.nameEdit.Text()) != "" {
+		return
+	}
+	if resolved, errMsg := validateLocalPath(f.localPath); errMsg == "" {
+		f.tryAutoFillLocalName(resolved)
+	}
 }
 
 func (f *profileInfoEditorForm) onSourceEditingFinished() {
@@ -288,11 +284,9 @@ func (f *profileInfoEditorForm) onSourceEditingFinished() {
 		return
 	}
 	raw := f.sourceEdit.Text()
-	cleaned := cleanLocalPath(raw)
-	if cleaned != raw {
+	if cleaned := fsutil.TrimQuotesAndSpace(raw); cleaned != raw {
 		_ = f.sourceEdit.SetText(cleaned)
 	}
-	f.applyLocalSource(cleaned)
 }
 
 func (f *profileInfoEditorForm) tryAutoFillLocalName(path string) {
@@ -302,6 +296,14 @@ func (f *profileInfoEditorForm) tryAutoFillLocalName(path string) {
 	base := filepath.Base(path)
 	if stem := strings.TrimSuffix(base, filepath.Ext(base)); stem != "" {
 		_ = f.nameEdit.SetText(stem)
+	}
+}
+
+func (f *profileInfoEditorForm) setValidatedLocalPath(resolved string) {
+	f.tryAutoFillLocalName(resolved)
+	f.localPath = resolved
+	if f.sourceEdit.Text() != resolved {
+		_ = f.sourceEdit.SetText(resolved)
 	}
 }
 
@@ -334,27 +336,25 @@ func (f *profileInfoEditorForm) browseLocalFile() {
 	if !ok || selectedPath == "" {
 		return
 	}
-	cleaned, errMsg := validateLocalPath(selectedPath)
+	resolved, errMsg := validateLocalPath(selectedPath)
 	if errMsg != "" {
 		RunErrorDialog(f.activeDlg, f.title, errMsg)
 		return
 	}
-	f.localPath = cleaned
-	_ = f.sourceEdit.SetText(cleaned)
-	f.tryAutoFillLocalName(cleaned)
+	f.setValidatedLocalPath(resolved)
 }
 
 func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
-	if !f.isEdit && !f.isRemote {
-		f.onSourceEditingFinished()
-		cleanedPath, errMsg := validateLocalPath(f.localPath)
-		if errMsg != "" {
-			f.sourceEdit.SetFocus()
-			RunErrorDialog(dlg, f.title, errMsg)
-			return false
+	if !f.isRemote {
+		if !f.isEdit {
+			resolved, errMsg := validateLocalPath(f.sourceEdit.Text())
+			if errMsg != "" {
+				f.sourceEdit.SetFocus()
+				RunErrorDialog(dlg, f.title, errMsg)
+				return false
+			}
+			f.setValidatedLocalPath(resolved)
 		}
-		f.result.FilePath = cleanedPath
-	} else if !f.isRemote {
 		f.result.FilePath = f.localPath
 	}
 
