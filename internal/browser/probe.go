@@ -191,6 +191,23 @@ func ResolveDataDir(exePath, baseDir string) string {
 	return prefix + "_" + string(hexBuf[:])
 }
 
+func sanitizePrefix(exePath string) string {
+	base := strings.ToLower(fsutil.FileStem(exePath))
+
+	var sb strings.Builder
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			sb.WriteByte(c)
+		}
+	}
+
+	if sb.Len() == 0 {
+		return "browser"
+	}
+	return sb.String()
+}
+
 func classifyExecutableName(baseName string) (isChromium, decided bool) {
 	lower := strings.ToLower(baseName)
 	if _, blocked := knownNonChromiumExes[lower]; blocked {
@@ -402,25 +419,4 @@ func matchStandardChromium(cleanPath string) (string, bool) {
 	}
 
 	return "", false
-}
-
-func sanitizePrefix(exePath string) string {
-	base := filepath.Base(exePath)
-	if ext := filepath.Ext(base); ext != "" {
-		base = strings.TrimSuffix(base, ext)
-	}
-	base = strings.ToLower(base)
-
-	var sb strings.Builder
-	for i := 0; i < len(base); i++ {
-		c := base[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			sb.WriteByte(c)
-		}
-	}
-
-	if sb.Len() == 0 {
-		return "browser"
-	}
-	return sb.String()
 }
