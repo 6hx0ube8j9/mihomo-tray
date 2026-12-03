@@ -34,6 +34,7 @@ type profileInfoEditorForm struct {
 	sourceBtn    *walk.PushButton
 	intervalEdit *walk.LineEdit
 	autoUpdateCB *walk.CheckBox
+	autoUpdateLabel *walk.Label
 }
 
 func cleanLocalPath(raw string) string {
@@ -153,19 +154,25 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 							Text:     f.result.Name,
 						},
 						Composite{
-							Layout: HBox{MarginsZero: true, SpacingZero: true},
+							Layout: HBox{MarginsZero: true, Spacing: 2},
 							Children: []Widget{
 								CheckBox{
 									AssignTo:         &f.autoUpdateCB,
-									Text:             "自动更新",
 									Checked:          f.initAutoUpdate,
+									MinSize:          Size{Width: 18},
+									MaxSize:          Size{Width: 18},
 									OnCheckedChanged: f.syncIntervalInputEnabled,
 								},
+								Label{
+									AssignTo: &f.autoUpdateLabel,
+									Text:     "自动更新",
+								},
+								HSpacer{Size: 2},
 								LineEdit{
-									AssignTo:         &f.intervalEdit,
-									Text:             fmt.Sprintf("%d 天", f.displayInterval),
-									MinSize:          Size{Width: 54},
-									MaxSize:          Size{Width: 54},
+									AssignTo: &f.intervalEdit,
+									Text:     fmt.Sprintf("%d 天", f.displayInterval),
+									MinSize:  Size{Width: 46},
+									MaxSize:  Size{Width: 46},
 								},
 							},
 						},
