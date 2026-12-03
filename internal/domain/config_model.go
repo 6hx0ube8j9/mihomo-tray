@@ -284,3 +284,20 @@ func NormalizeWebOpenMode(raw string) string {
 	}
 	return DefaultWebOpenMode
 }
+
+func NormalizeUpdateInterval(interval int) int {
+	if interval < 1 {
+		return DefaultUpdateInterval
+	}
+	if interval > MaxUpdateInterval {
+		return MaxUpdateInterval
+	}
+	return interval
+}
+
+func NormalizeAutoUpdate(autoUpdate bool, interval int) (bool, int) {
+	if interval < 1 {
+		return false, DefaultUpdateInterval
+	}
+	return autoUpdate, NormalizeUpdateInterval(interval)
+}
