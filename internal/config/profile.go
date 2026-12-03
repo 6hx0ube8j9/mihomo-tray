@@ -85,14 +85,6 @@ func (m *Manager) CheckProfileLimit() error {
 	return nil
 }
 
-func isInAppTree(appDir, targetPath string) (string, bool) {
-	rel, err := filepath.Rel(appDir, targetPath)
-	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
-}
-
 func (m *Manager) SafeCopyUntrustedConfig(srcPath string) (string, bool, error) {
 	if err := m.CheckProfileLimit(); err != nil {
 		return "", false, err
@@ -105,15 +97,15 @@ func (m *Manager) SafeCopyUntrustedConfig(srcPath string) (string, bool, error) 
 		}
 	}
 
-	if relPath, isTree := isInAppTree(m.baseDir, absSrc); isTree {
-		if filepath.Dir(filepath.ToSlash(relPath)) == domain.ProfilesDir {
+	if portable, ok := fsutil.RelInsideBaseDir(absSrc, m.baseDir); ok {
+		relPath := filepath.ToSlash(filepath.Clean(portable))
+		if filepath.Dir(relPath) == domain.ProfilesDir {
 			return relPath, false, nil
 		}
 	}
 
 	profilesDirAbs := m.ProfilesDirAbs()
-	baseName := strings.TrimSuffix(filepath.Base(absSrc), filepath.Ext(absSrc))
-	finalRelPath := resolveUniqueProfileRelPath(profilesDirAbs, sanitizeProfileFileStem(baseName))
+	finalRelPath := resolveUniqueProfileRelPath(profilesDirAbs, sanitizeProfileFileStem(fsutil.FileStem(absSrc)))
 	dstAbs := m.GetProfileAbsPath(finalRelPath)
 
 	if err := fsutil.CopyFileWithLimit(absSrc, dstAbs, domain.MaxProfileBytes); err != nil {
@@ -133,8 +125,7 @@ func (m *Manager) RegisterNewProfile(relPath, displayName string) {
 
 		name := strings.TrimSpace(displayName)
 		if name == "" {
-			baseName := filepath.Base(relPath)
-			name = strings.TrimSuffix(baseName, filepath.Ext(baseName))
+			name = fsutil.FileStem(relPath)
 		}
 
 		cfg.Profiles.Items = append(cfg.Profiles.Items, domain.ProfileItem{
