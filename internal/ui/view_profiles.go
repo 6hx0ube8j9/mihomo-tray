@@ -79,7 +79,7 @@ func (v *ProfileView) Declarative() []Widget {
 				HSpacer{},
 				Label{
 					AssignTo: &v.portsLabel,
-					Font:     Font{Family: "Cascadia Mono, NSimSun, Consolas"},
+					Font:     Font{Family: "Consolas", PointSize: 9},
 				},
 			},
 		},
