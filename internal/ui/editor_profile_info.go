@@ -30,7 +30,6 @@ type profileInfoEditorForm struct {
 	sourceLabel   *walk.Label
 	sourceEdit    *walk.LineEdit
 	sourceBtn     *walk.PushButton
-	intervalLabel *walk.Label
 	intervalEdit  *walk.NumberEdit
 	unitLabel     *walk.Label
 	autoUpdateCB  *walk.CheckBox
@@ -88,7 +87,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 
 	accepted := e.RunModalEditor(origin, "editor_profile_info", EditorConfig{
 		Title:         title,
-		Width:         400,
+		Width:         420,
 		AcceptBtnText: "确定",
 		OnReady:       form.onReady,
 		Widgets:       form.widgets(),
@@ -143,9 +142,34 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 				Label{
 					Text: "显示名称",
 				},
-				LineEdit{
-					AssignTo: &f.nameEdit,
-					Text:     f.result.Name,
+				Composite{
+					Layout: HBox{MarginsZero: true},
+					Children: []Widget{
+						LineEdit{
+							AssignTo: &f.nameEdit,
+							Text:     f.result.Name,
+						},
+						CheckBox{
+							AssignTo:         &f.autoUpdateCB,
+							Text:             "自动更新",
+							Checked:          f.initAutoUpdate,
+							OnCheckedChanged: f.syncIntervalInputEnabled,
+						},
+						NumberEdit{
+							AssignTo:           &f.intervalEdit,
+							Value:              float64(f.displayInterval),
+							MinValue:           1,
+							MaxValue:           float64(domain.MaxUpdateInterval),
+							Decimals:           0,
+							SpinButtonsVisible: true,
+							MinSize:            Size{Width: 54},
+							MaxSize:            Size{Width: 54},
+						},
+						Label{
+							AssignTo: &f.unitLabel,
+							Text:     "天",
+						},
+					},
 				},
 
 				Label{
@@ -164,37 +188,6 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 							Text:      "粘贴",
 							OnClicked: f.onSourceAction,
 						},
-					},
-				},
-
-				Label{
-					AssignTo: &f.intervalLabel,
-					Text:     "更新间隔",
-				},
-				Composite{
-					Layout:   HBox{MarginsZero: true},
-					Children: []Widget{
-						NumberEdit{
-							AssignTo:           &f.intervalEdit,
-							Value:              float64(f.displayInterval),
-							MinValue:           1,
-							MaxValue:           float64(domain.MaxUpdateInterval),
-							Decimals:           0,
-							SpinButtonsVisible: true,
-							MinSize:            Size{Width: 54},
-							MaxSize:            Size{Width: 54},
-						},
-						Label{
-							AssignTo: &f.unitLabel,
-							Text:     "天",
-						},
-						CheckBox{
-							AssignTo:         &f.autoUpdateCB,
-							Text:             "自动更新",
-							Checked:          f.initAutoUpdate,
-							OnCheckedChanged: f.syncIntervalInputEnabled,
-						},
-						HSpacer{},
 					},
 				},
 			},
@@ -240,7 +233,6 @@ func (f *profileInfoEditorForm) applyModeUI() {
 	_ = f.sourceBtn.SetText(btnText)
 	f.sourceBtn.SetEnabled(sourceEnabled)
 
-	f.intervalLabel.SetEnabled(f.isRemote)
 	f.autoUpdateCB.SetEnabled(f.isRemote)
 	f.syncIntervalInputEnabled()
 }
