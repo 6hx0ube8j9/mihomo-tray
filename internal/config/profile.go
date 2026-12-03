@@ -116,7 +116,7 @@ func (m *Manager) SafeCopyUntrustedConfig(srcPath string) (string, bool, error) 
 	finalRelPath := resolveUniqueProfileRelPath(profilesDirAbs, sanitizeProfileFileStem(baseName))
 	dstAbs := m.GetProfileAbsPath(finalRelPath)
 
-	if err := fs.CopyFileWithLimit(absSrc, dstAbs, domain.MaxProfileBytes); err != nil {
+	if err := fsutil.CopyFileWithLimit(absSrc, dstAbs, domain.MaxProfileBytes); err != nil {
 		return "", false, err
 	}
 
