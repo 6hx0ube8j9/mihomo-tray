@@ -8,6 +8,7 @@ import (
 	"mihomo-tray/internal/config"
 	"mihomo-tray/internal/core"
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/webui"
 )
 
@@ -51,7 +52,6 @@ var userVisibleErrors = []error{
 	errNoProxyPort,
 	errInvalidPort,
 	errProfileURLEmpty,
-	errProfileTooLarge,
 	ErrProfileUpdating,
 	core.ErrValidationTimeout,
 	config.ErrProfileLimitExceeded,
@@ -75,7 +75,7 @@ func shouldSkipErrorLog(err error) bool {
 		errors.Is(err, errNoProxyPort) ||
 		errors.Is(err, errInvalidPort) ||
 		errors.Is(err, errProfileURLEmpty) ||
-		errors.Is(err, errProfileTooLarge) ||
+		errors.Is(err, fsutil.ErrSizeLimitExceeded) ||
 		errors.Is(err, ErrProfileUpdating) ||
 		errors.Is(err, config.ErrProfileLimitExceeded) ||
 		errors.Is(err, config.ErrProfileNameConflict) ||
@@ -103,6 +103,9 @@ func userFacingMessage(err error) string {
 	var httpErr *config.RemoteStatusError
 	if errors.As(err, &httpErr) {
 		return httpErr.Error()
+	}
+	if errors.Is(err, fsutil.ErrSizeLimitExceeded) {
+		return errProfileTooLarge.Error()
 	}
 
 	for _, target := range userVisibleErrors {
