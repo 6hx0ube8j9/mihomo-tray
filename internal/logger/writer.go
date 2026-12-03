@@ -59,7 +59,7 @@ func (w *RollingLogWriter) rotate() {
 		w.file = nil
 	}
 
-	err := fs.ReplaceAtomic(w.logPath, w.bakPath)
+	err := fsutil.ReplaceAtomic(w.logPath, w.bakPath)
 
 	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	w.file, _ = os.OpenFile(w.logPath, flags, 0666)
