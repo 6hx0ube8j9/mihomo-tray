@@ -143,32 +143,37 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{MarginsZero: true, Spacing: 16},
+					Layout: HBox{MarginsZero: true, Spacing: 12},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
 							Text:     f.result.Name,
 						},
-						HSpacer{Size: 6},
-						CheckBox{
-							AssignTo:         &f.autoUpdateCB,
-							Text:             "自动更新",
-							Checked:          f.initAutoUpdate,
-							OnCheckedChanged: f.syncIntervalInputEnabled,
-						},
-						NumberEdit{
-							AssignTo:           &f.intervalEdit,
-							Value:              float64(f.displayInterval),
-							MinValue:           1,
-							MaxValue:           float64(domain.MaxUpdateInterval),
-							Decimals:           0,
-							SpinButtonsVisible: true,
-							MinSize:            Size{Width: 54},
-							MaxSize:            Size{Width: 54},
-						},
-						Label{
-							AssignTo: &f.unitLabel,
-							Text:     "天",
+						Composite{
+							Layout: HBox{MarginsZero: true, SpacingZero: true},
+							Children: []Widget{
+								CheckBox{
+									AssignTo:         &f.autoUpdateCB,
+									Text:             "自动更新",
+									Checked:          f.initAutoUpdate,
+									OnCheckedChanged: f.syncIntervalInputEnabled,
+								},
+								NumberEdit{
+									AssignTo:           &f.intervalEdit,
+									Value:              float64(f.displayInterval),
+									MinValue:           1,
+									MaxValue:           float64(domain.MaxUpdateInterval),
+									Decimals:           0,
+									SpinButtonsVisible: true,
+									MinSize:            Size{Width: 54},
+									MaxSize:            Size{Width: 54},
+								},
+								HSpacer{Size: 4},
+								Label{
+									AssignTo: &f.unitLabel,
+									Text:     "天",
+								},
+							},
 						},
 					},
 				},
