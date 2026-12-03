@@ -100,14 +100,15 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 
 func (f *profileInfoEditorForm) onReady(dlg *walk.Dialog) {
 	f.activeDlg = dlg
+	f.intervalEdit.FocusedChanged().Attach(f.onIntervalFocusedChanged)
 	f.applyModeUI()
 
 	dlg.Starting().Attach(func() {
-		f.syncRadioState()
 		f.nameEdit.SetFocus()
 		f.nameEdit.SetTextSelection(0, len([]rune(f.nameEdit.Text())))
 	})
 }
+
 func (f *profileInfoEditorForm) widgets() []Widget {
 	labelGap := Margins{Left: 6}
 
@@ -165,7 +166,6 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 									Text:             fmt.Sprintf("%d 天", f.displayInterval),
 									MinSize:          Size{Width: 54},
 									MaxSize:          Size{Width: 54},
-									OnFocusedChanged: f.onIntervalFocusedChanged,
 								},
 							},
 						},
@@ -225,10 +225,6 @@ func (f *profileInfoEditorForm) onIntervalFocusedChanged() {
 	_ = f.intervalEdit.SetText(fmt.Sprintf("%d 天", v))
 }
 
-func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
-	f.intervalEdit.SetEnabled(f.isRemote && f.autoUpdateCB.Checked())
-}
-
 func (f *profileInfoEditorForm) switchMode(remote bool) {
 	if f.isEdit || f.isRemote == remote {
 		return
@@ -272,9 +268,7 @@ func (f *profileInfoEditorForm) applyModeUI() {
 }
 
 func (f *profileInfoEditorForm) syncIntervalInputEnabled() {
-	enabled := f.isRemote && f.autoUpdateCB.Checked()
-	f.intervalEdit.SetEnabled(enabled)
-	f.unitLabel.SetEnabled(enabled)
+	f.intervalEdit.SetEnabled(f.isRemote && f.autoUpdateCB.Checked())
 }
 
 func (f *profileInfoEditorForm) onSourceEditingFinished() {
