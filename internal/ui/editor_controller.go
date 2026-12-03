@@ -8,6 +8,7 @@ import (
 
 	"mihomo-tray/internal/browser"
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/netutil"
 	"mihomo-tray/internal/random"
 	"mihomo-tray/internal/sys"
@@ -226,7 +227,7 @@ func (f *controllerEditorForm) browseBrowserExe() {
 	if !ok || selectedPath == "" {
 		return
 	}
-	f.pathEdit.SetText(browser.ToPortablePath(selectedPath, f.baseDir))
+	f.pathEdit.SetText(fsutil.ToPortablePath(selectedPath, f.baseDir))
 	f.customBrowserCheck.SetChecked(true)
 }
 
@@ -252,13 +253,13 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 	rURL := strings.TrimSpace(f.remoteURLEdit.Text())
 	mode := f.selectedMode()
 	isCustom := f.customBrowserCheck.Checked()
-	cPath := browser.ToPortablePath(f.pathEdit.Text(), f.baseDir)
+	cPath := fsutil.ToPortablePath(f.pathEdit.Text(), f.baseDir)
 
 	if !f.onlineCheck.Checked() && rURL == "" {
 		rURL = domain.DefaultRemoteWebUIURL
 	}
 
-    fail := func(target *walk.LineEdit, msg string) bool {
+	fail := func(target *walk.LineEdit, msg string) bool {
 		if target != nil {
 			target.SetFocus()
 		}
