@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"mihomo-tray/internal/domain"
-	"mihomo-tray/internal/fs"
+	"mihomo-tray/internal/fsutil"
 )
 
 var ErrAppConfigInvalid = fmt.Errorf("%s 存在错误，请检查 JSON 语法", domain.AppConfigName)
