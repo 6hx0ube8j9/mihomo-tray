@@ -151,16 +151,16 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{Margins: labelGap, Spacing: 16},
+					Layout: HBox{Margins: labelGap, Spacing: 24},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
 							Text:     f.result.Name,
 						},
 						Composite{
-							Layout:  HBox{MarginsZero: true, SpacingZero: true},
-							MinSize: Size{Width: 110},
-							MaxSize: Size{Width: 110},
+							Layout:  HBox{MarginsZero: true, Spacing: 4},
+							MinSize: Size{Width: 114},
+							MaxSize: Size{Width: 114},
 							Children: []Widget{
 								CheckBox{
 									AssignTo:         &f.autoUpdateCB,
