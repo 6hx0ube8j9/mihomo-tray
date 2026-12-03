@@ -239,7 +239,7 @@ func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetc
 
 	tmpName, err := fsutil.SaveTempWithLimit(m.ProfilesDirAbs(), "sub_*.tmp", resp.Body, domain.MaxProfileBytes)
 	if err != nil {
-		return nil, &nonFallbackError{err: fmt.Errorf("保存临时文件失败: %w", err)}
+		return nil, &nonFallbackError{err: err}
 	}
 
 	res := &domain.FetchResult{TempPath: tmpName}
