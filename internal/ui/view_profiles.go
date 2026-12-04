@@ -154,7 +154,7 @@ func (v *profileView) portsWidget() Widget {
 			Label{
 				AssignTo: &v.portsValueLabel,
 				Text:     "0\n0\n0",
-				MinSize:  Size{Width: 46},
+				MinSize:  Size{Width: 40},
 				Font:     portFont,
 			},
 		},
