@@ -17,9 +17,56 @@ import (
 const (
 	MaxAppLogSize = 1024 * 1024
 	sessionHeader = "[Session]"
+	levelSilent   = slog.Level(100)
 )
 
 var GlobalLogLevel = new(slog.LevelVar)
+
+func Init(baseDir string, isRestarting bool) *RollingLogWriter {
+	logPath := filepath.Join(baseDir, domain.LogsDir, domain.AppLogFile)
+	writer := NewRollingWriter(logPath, MaxAppLogSize)
+
+	GlobalLogLevel.Set(slog.LevelError)
+
+	logTarget := &sessionWriter{
+		target:       writer,
+		logPath:      logPath,
+		isRestarting: isRestarting,
+	}
+
+	handler := &customConsoleHandler{
+		w:     logTarget,
+		level: GlobalLogLevel,
+	}
+
+	slog.SetDefault(slog.New(handler))
+	return writer
+}
+
+func SyncLogLevel(levelStr string) {
+	if strings.TrimSpace(levelStr) == "" {
+		levelStr = domain.DefaultAppLogLevel
+	}
+	GlobalLogLevel.Set(ParseLevel(levelStr))
+}
+
+func ParseLevel(s string) slog.Level {
+	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), `"'`))
+	switch {
+	case strings.HasPrefix(s, "debug"):
+		return slog.LevelDebug
+	case strings.HasPrefix(s, "info"):
+		return slog.LevelInfo
+	case strings.HasPrefix(s, "warn"):
+		return slog.LevelWarn
+	case strings.HasPrefix(s, "error"), strings.HasPrefix(s, "fatal"), strings.HasPrefix(s, "panic"):
+		return slog.LevelError
+	case s == "silent":
+		return levelSilent
+	default:
+		return slog.LevelError
+	}
+}
 
 type sessionWriter struct {
 	target       *RollingLogWriter
@@ -53,17 +100,6 @@ type customConsoleHandler struct {
 
 func (h *customConsoleHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return level >= h.level.Level()
-}
-
-func cleanString(s string) string {
-	if strings.ContainsAny(s, "\n\t\r") {
-		s = strings.ReplaceAll(s, "\r\n", " ｜ ")
-		s = strings.ReplaceAll(s, "\n", " ｜ ")
-		s = strings.ReplaceAll(s, "\r", " ｜ ")
-		s = strings.ReplaceAll(s, "\t", " ")
-		s = strings.TrimSpace(s)
-	}
-	return s
 }
 
 func (h *customConsoleHandler) Handle(_ context.Context, r slog.Record) error {
@@ -129,51 +165,13 @@ func (h *customConsoleHandler) WithGroup(name string) slog.Handler {
 	}
 }
 
-func Init(baseDir string, isRestarting bool) *RollingLogWriter {
-	logDir := filepath.Join(baseDir, domain.LogsDir)
-	_ = os.MkdirAll(logDir, 0755)
-
-	logPath := filepath.Join(logDir, domain.AppLogFile)
-	writer := NewRollingWriter(logPath, MaxAppLogSize)
-
-	GlobalLogLevel.Set(slog.LevelError)
-
-	logTarget := &sessionWriter{
-		target:       writer,
-		logPath:      logPath,
-		isRestarting: isRestarting,
+func cleanString(s string) string {
+	if strings.ContainsAny(s, "\n\t\r") {
+		s = strings.ReplaceAll(s, "\r\n", " ｜ ")
+		s = strings.ReplaceAll(s, "\n", " ｜ ")
+		s = strings.ReplaceAll(s, "\r", " ｜ ")
+		s = strings.ReplaceAll(s, "\t", " ")
+		s = strings.TrimSpace(s)
 	}
-
-	handler := &customConsoleHandler{
-		w:     logTarget,
-		level: GlobalLogLevel,
-	}
-
-	slog.SetDefault(slog.New(handler))
-	return writer
-}
-
-func ParseLevel(s string) slog.Level {
-	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), `"'`))
-	switch {
-	case strings.HasPrefix(s, "debug"):
-		return slog.LevelDebug
-	case strings.HasPrefix(s, "info"):
-		return slog.LevelInfo
-	case strings.HasPrefix(s, "warn"):
-		return slog.LevelWarn
-	case strings.HasPrefix(s, "error"), strings.HasPrefix(s, "fatal"), strings.HasPrefix(s, "panic"):
-		return slog.LevelError
-	case s == "silent":
-		return slog.Level(100)
-	default:
-		return slog.LevelError
-	}
-}
-
-func SyncLogLevel(levelStr string) {
-	if strings.TrimSpace(levelStr) == "" {
-		levelStr = domain.DefaultAppLogLevel
-	}
-	GlobalLogLevel.Set(ParseLevel(levelStr))
+	return s
 }
