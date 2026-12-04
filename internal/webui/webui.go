@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"mihomo-tray/internal/browser"
-	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/sys"
 )
 
@@ -29,12 +29,6 @@ var (
 	errLaunchAborted = errors.New("面板启动已中止")
 )
 
-type webviewSession interface {
-	Destroy()
-	SetDarkMode(isDark bool)
-	Reload() error
-}
-
 type Config struct {
 	APIAddr              string
 	Secret               string
@@ -47,6 +41,12 @@ type Config struct {
 	CustomBrowserEnabled bool
 	CustomBrowserPath    string
 	IsDark               bool
+}
+
+type webviewSession interface {
+	Destroy()
+	SetDarkMode(isDark bool)
+	Reload() error
 }
 
 type Manager struct {
@@ -70,60 +70,64 @@ func NewManager() *Manager {
 	return &Manager{}
 }
 
-func (m *Manager) isLaunchStale(launchGen uint64) bool {
-	return m.cleanupGen.Load() != launchGen
-}
+func (m *Manager) Launch(cfg Config, onReady func()) error {
+	if onReady != nil {
+		defer onReady()
+	}
 
-func buildProxyArgs(proxyPort string) []string {
-	p := strings.TrimSpace(proxyPort)
-	if p == "" || p == "0" {
+	if !m.launchMu.TryLock() {
 		return nil
 	}
-	return []string{
-		"--proxy-server=" + net.JoinHostPort(domain.LocalhostIP, p),
-		"--proxy-bypass-list=127.0.0.1;localhost;<local>",
+	defer m.launchMu.Unlock()
+
+	launchGen := m.cleanupGen.Load()
+	finalURL, appHostPort := buildFinalURL(cfg)
+	mode := domain.NormalizeWebOpenMode(cfg.WebOpenMode)
+	customPath := strings.TrimSpace(cfg.CustomBrowserPath)
+
+	switch mode {
+	case domain.WebOpenModeBrowser:
+		return m.launchBrowserMode(cfg.BaseDir, cfg.CustomBrowserEnabled, customPath, finalURL, launchGen)
+	case domain.WebOpenModeWebView:
+		return m.launchWebViewMode(cfg, finalURL, launchGen)
+	case domain.WebOpenModeApp:
+		return m.launchAppMode(cfg, cfg.CustomBrowserEnabled, customPath, finalURL, appHostPort, launchGen)
+	default:
+		return m.launchAutoMode(cfg, finalURL, appHostPort, launchGen)
 	}
 }
 
-func buildAppSignature(browserPath, dataDir string) string {
-	cleanPath := strings.ToLower(filepath.Clean(strings.TrimSpace(browserPath)))
-	cleanDir := strings.ToLower(strings.TrimSpace(dataDir))
-	return fmt.Sprintf("%s|%s|%s", domain.WebOpenModeApp, cleanPath, cleanDir)
+func (m *Manager) Reload() error {
+	m.wvMu.RLock()
+	wv := m.wv
+	m.wvMu.RUnlock()
+	if wv != nil {
+		return wv.Reload()
+	}
+	return m.reloadChromium()
 }
 
-func (m *Manager) resolveCacheRoot(baseDir string) (string, error) {
-	m.cacheDirMu.Lock()
-	defer m.cacheDirMu.Unlock()
+func (m *Manager) IsActive() bool {
+	m.wvMu.RLock()
+	isNativeActive := m.wv != nil
+	m.wvMu.RUnlock()
 
-	if m.resolvedCacheDir != "" {
-		return m.resolvedCacheDir, nil
-	}
+	isChromiumActive := m.isChromiumActive(isNativeActive)
+	return isNativeActive || isChromiumActive
+}
 
-	var primaryErr error
-	if baseDir != "" {
-		primaryRoot := filepath.Join(baseDir, domain.WebCacheDir)
-		if err := sys.ValidateDirWritable(primaryRoot); err == nil {
-			m.resolvedCacheDir = primaryRoot
-			return primaryRoot, nil
-		} else {
-			primaryErr = err
-		}
-	}
+func (m *Manager) UpdateTheme(isDark bool) {
+	m.wvMu.RLock()
+	defer m.wvMu.RUnlock()
 
-	if userCache, err := os.UserCacheDir(); err == nil && userCache != "" {
-		fallbackRoot := filepath.Join(userCache, domain.FallbackCacheAppDir, domain.WebCacheDir)
-		if err := sys.ValidateDirWritable(fallbackRoot); err == nil {
-			m.resolvedCacheDir = fallbackRoot
-			return fallbackRoot, nil
-		} else if primaryErr == nil {
-			primaryErr = err
-		}
+	if m.wv != nil {
+		m.wv.SetDarkMode(isDark)
 	}
+}
 
-	if primaryErr != nil {
-		return "", primaryErr
-	}
-	return "", sys.ErrInvalidPath
+func (m *Manager) Cleanup() {
+	m.cleanupGen.Add(1)
+	m.cleanupSessions()
 }
 
 func (m *Manager) ClearCache(baseDir string) error {
@@ -181,33 +185,6 @@ func (m *Manager) ClearCache(baseDir string) error {
 		return fmt.Errorf("%w: %w", ErrCacheBusy, lastErr)
 	}
 	return nil
-}
-
-func (m *Manager) Launch(cfg Config, onReady func()) error {
-	if onReady != nil {
-		defer onReady()
-	}
-
-	if !m.launchMu.TryLock() {
-		return nil
-	}
-	defer m.launchMu.Unlock()
-
-	launchGen := m.cleanupGen.Load()
-	finalURL, appHostPort := buildFinalURL(cfg)
-	mode := domain.NormalizeWebOpenMode(cfg.WebOpenMode)
-	customPath := strings.TrimSpace(cfg.CustomBrowserPath)
-
-	switch mode {
-	case domain.WebOpenModeBrowser:
-		return m.launchBrowserMode(cfg.BaseDir, cfg.CustomBrowserEnabled, customPath, finalURL, launchGen)
-	case domain.WebOpenModeWebView:
-		return m.launchWebViewMode(cfg, finalURL, launchGen)
-	case domain.WebOpenModeApp:
-		return m.launchAppMode(cfg, cfg.CustomBrowserEnabled, customPath, finalURL, appHostPort, launchGen)
-	default:
-		return m.launchAutoMode(cfg, finalURL, appHostPort, launchGen)
-	}
 }
 
 func (m *Manager) launchBrowserMode(baseDir string, customEnabled bool, customPath, finalURL string, launchGen uint64) error {
@@ -303,25 +280,6 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 	return m.openSystemBrowser(finalURL)
 }
 
-func resolveAppBrowser(baseDir string, customEnabled bool, customPath string) (browserPath, dirName string, err error) {
-	if customEnabled {
-		resolvedPath := fsutil.ResolvePath(customPath, baseDir)
-		if !browser.IsExecutable(resolvedPath, "") {
-			return "", "", fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
-		}
-		if browser.IsChromium(resolvedPath, "") {
-			return resolvedPath, browser.ResolveDataDir(customPath, baseDir), nil
-		}
-		slog.Warn("自定义浏览器不支持 App 模式，改用自动检测", "path", customPath)
-	}
-
-	browserPath, dirName = browser.DetectChromium()
-	if browserPath == "" {
-		return "", "", ErrBrowserNotFound
-	}
-	return browserPath, dirName, nil
-}
-
 func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, finalURL, sig string, launchGen uint64) error {
 	if m.isLaunchStale(launchGen) {
 		return nil
@@ -368,12 +326,72 @@ func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirNam
 	return nil
 }
 
+func (m *Manager) resolveCacheRoot(baseDir string) (string, error) {
+	m.cacheDirMu.Lock()
+	defer m.cacheDirMu.Unlock()
+
+	if m.resolvedCacheDir != "" {
+		return m.resolvedCacheDir, nil
+	}
+
+	var primaryErr error
+	if baseDir != "" {
+		primaryRoot := filepath.Join(baseDir, domain.WebCacheDir)
+		if err := sys.ValidateDirWritable(primaryRoot); err == nil {
+			m.resolvedCacheDir = primaryRoot
+			return primaryRoot, nil
+		} else {
+			primaryErr = err
+		}
+	}
+
+	if userCache, err := os.UserCacheDir(); err == nil && userCache != "" {
+		fallbackRoot := filepath.Join(userCache, domain.FallbackCacheAppDir, domain.WebCacheDir)
+		if err := sys.ValidateDirWritable(fallbackRoot); err == nil {
+			m.resolvedCacheDir = fallbackRoot
+			return fallbackRoot, nil
+		} else if primaryErr == nil {
+			primaryErr = err
+		}
+	}
+
+	if primaryErr != nil {
+		return "", primaryErr
+	}
+	return "", sys.ErrInvalidPath
+}
+
 func (m *Manager) tryReuseWindow(targetSig string) bool {
 	if currSig := m.getActiveSignature(); currSig != "" && currSig != targetSig {
 		m.cleanupSessions()
 		return false
 	}
 	return m.tryWakeCachedWindow()
+}
+
+func (m *Manager) tryWakeCachedWindow() bool {
+	hwnd := m.hwnd.Load()
+	if hwnd == 0 {
+		return false
+	}
+
+	if !sys.IsWindowVisible(hwnd) || sys.IsWindowHung(hwnd) {
+		m.cleanupSessions()
+		return false
+	}
+
+	sys.BringWindowToFront(hwnd)
+	return true
+}
+
+func (m *Manager) cleanupSessions() {
+	m.cleanupWebView2()
+	m.cleanupChromium()
+	m.setActiveSignature("")
+}
+
+func (m *Manager) isLaunchStale(launchGen uint64) bool {
+	return m.cleanupGen.Load() != launchGen
 }
 
 func (m *Manager) getActiveSignature() string {
@@ -386,113 +404,6 @@ func (m *Manager) setActiveSignature(sig string) {
 	m.stateMu.Lock()
 	m.activeSignature = sig
 	m.stateMu.Unlock()
-}
-
-func (m *Manager) cleanupSessions() {
-	m.cleanupWebView2()
-	m.cleanupChromium()
-	m.setActiveSignature("")
-}
-
-func (m *Manager) Cleanup() {
-	m.cleanupGen.Add(1)
-	m.cleanupSessions()
-}
-
-func (m *Manager) UpdateTheme(isDark bool) {
-	m.wvMu.RLock()
-	defer m.wvMu.RUnlock()
-
-	if m.wv != nil {
-		m.wv.SetDarkMode(isDark)
-	}
-}
-
-func (m *Manager) Reload() error {
-	m.wvMu.RLock()
-	wv := m.wv
-	m.wvMu.RUnlock()
-	if wv != nil {
-		return wv.Reload()
-	}
-
-	pid := m.isolatedPID.Load()
-	if pid == 0 {
-		return nil
-	}
-
-	m.stateMu.Lock()
-	debugPort := m.debugPort
-	exeName := m.isolatedExeName
-	m.stateMu.Unlock()
-
-	if debugPort == "" || !m.isChromiumProcessAlive(pid, exeName, debugPort) {
-		return nil
-	}
-	return reloadCDPPageTargets(debugPort)
-}
-
-func (m *Manager) IsActive() bool {
-	m.wvMu.RLock()
-	isNativeActive := m.wv != nil
-	m.wvMu.RUnlock()
-
-	pid := m.isolatedPID.Load()
-	isChromiumActive := false
-	if pid != 0 {
-		m.stateMu.Lock()
-		exeName := m.isolatedExeName
-		debugPort := m.debugPort
-		m.stateMu.Unlock()
-
-		isChromiumActive = m.isChromiumProcessAlive(pid, exeName, debugPort)
-		if !isChromiumActive && m.isolatedPID.CompareAndSwap(pid, 0) {
-			m.hwnd.Store(0)
-			m.stateMu.Lock()
-			if m.debugPort == debugPort {
-				m.debugPort = ""
-				m.isolatedExeName = ""
-			}
-			if !isNativeActive {
-				m.activeSignature = ""
-			}
-			m.stateMu.Unlock()
-		}
-	}
-
-	return isNativeActive || isChromiumActive
-}
-
-func (m *Manager) syncIsolatedProcess(debugPort string, livePID uint32) {
-	if livePID == 0 {
-		return
-	}
-	actualExe := sys.ProcessExeName(livePID)
-
-	m.stateMu.Lock()
-	defer m.stateMu.Unlock()
-	if debugPort != "" && m.debugPort != debugPort {
-		return
-	}
-	m.isolatedPID.Store(livePID)
-	if actualExe != "" {
-		m.isolatedExeName = actualExe
-	}
-}
-
-func (m *Manager) isChromiumProcessAlive(pid uint32, exeName, debugPort string) bool {
-	if debugPort != "" {
-		if livePID := sys.FindTCPListenerPID(debugPort); livePID != 0 {
-			if livePID != pid {
-				m.syncIsolatedProcess(debugPort, livePID)
-			}
-			return true
-		}
-		if m.hwnd.Load() != 0 {
-			return false
-		}
-	}
-	return exeName != "" && sys.IsPidRunning(pid, exeName)
 }
 
 func (m *Manager) openSystemBrowser(finalURL string) error {
@@ -515,17 +426,38 @@ func (m *Manager) openCustomBrowserTab(browserPath, finalURL string) error {
 	return nil
 }
 
-func (m *Manager) tryWakeCachedWindow() bool {
-	hwnd := m.hwnd.Load()
-	if hwnd == 0 {
-		return false
+func resolveAppBrowser(baseDir string, customEnabled bool, customPath string) (browserPath, dirName string, err error) {
+	if customEnabled {
+		resolvedPath := fsutil.ResolvePath(customPath, baseDir)
+		if !browser.IsExecutable(resolvedPath, "") {
+			return "", "", fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
+		}
+		if browser.IsChromium(resolvedPath, "") {
+			return resolvedPath, browser.ResolveDataDir(customPath, baseDir), nil
+		}
+		slog.Warn("自定义浏览器不支持 App 模式，改用自动检测", "path", customPath)
 	}
 
-	if !sys.IsWindowVisible(hwnd) || sys.IsWindowHung(hwnd) {
-		m.cleanupSessions()
-		return false
+	browserPath, dirName = browser.DetectChromium()
+	if browserPath == "" {
+		return "", "", ErrBrowserNotFound
 	}
+	return browserPath, dirName, nil
+}
 
-	sys.BringWindowToFront(hwnd)
-	return true
+func buildAppSignature(browserPath, dataDir string) string {
+	cleanPath := strings.ToLower(filepath.Clean(strings.TrimSpace(browserPath)))
+	cleanDir := strings.ToLower(strings.TrimSpace(dataDir))
+	return fmt.Sprintf("%s|%s|%s", domain.WebOpenModeApp, cleanPath, cleanDir)
+}
+
+func buildProxyArgs(proxyPort string) []string {
+	p := strings.TrimSpace(proxyPort)
+	if p == "" || p == "0" {
+		return nil
+	}
+	return []string{
+		"--proxy-server=" + net.JoinHostPort(domain.LocalhostIP, p),
+		"--proxy-bypass-list=127.0.0.1;localhost;<local>",
+	}
 }

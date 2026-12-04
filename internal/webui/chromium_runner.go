@@ -30,6 +30,71 @@ var standardBrowserSuffixes = []string{
 	"brave", "vivaldi", "opera", "chromium",
 }
 
+func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, launchGen uint64) error {
+	if browserPath == "" || dataDirName == "" {
+		return ErrBrowserNotFound
+	}
+	if m.isLaunchStale(launchGen) {
+		return errLaunchAborted
+	}
+
+	safeDebugPort := m.prepareDebugPort()
+	if m.tryAttachExistingWindow(safeDebugPort, appHostPort, launchGen) {
+		return nil
+	}
+
+	return m.startBrowserProcess(cfg, cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, launchGen)
+}
+
+func (m *Manager) reloadChromium() error {
+	pid := m.isolatedPID.Load()
+	if pid == 0 {
+		return nil
+	}
+
+	m.stateMu.Lock()
+	debugPort := m.debugPort
+	exeName := m.isolatedExeName
+	m.stateMu.Unlock()
+
+	if debugPort == "" || !m.isChromiumProcessAlive(pid, exeName, debugPort) {
+		return nil
+	}
+	return reloadCDPPageTargets(debugPort)
+}
+
+func (m *Manager) isChromiumActive(hasNative bool) bool {
+	pid := m.isolatedPID.Load()
+	if pid == 0 {
+		return false
+	}
+
+	m.stateMu.Lock()
+	exeName := m.isolatedExeName
+	debugPort := m.debugPort
+	m.stateMu.Unlock()
+
+	if m.isChromiumProcessAlive(pid, exeName, debugPort) {
+		return true
+	}
+
+	if m.isolatedPID.CompareAndSwap(pid, 0) {
+		if !hasNative {
+			m.hwnd.Store(0)
+		}
+		m.stateMu.Lock()
+		if m.debugPort == debugPort {
+			m.debugPort = ""
+			m.isolatedExeName = ""
+		}
+		if !hasNative {
+			m.activeSignature = ""
+		}
+		m.stateMu.Unlock()
+	}
+	return false
+}
+
 func (m *Manager) cleanupChromium() {
 	m.stateMu.Lock()
 	safeDebugPort := m.debugPort
@@ -68,22 +133,6 @@ func (m *Manager) cleanupChromium() {
 	if sys.IsPidRunning(targetPID, exeName) {
 		sys.HardKill(targetPID)
 	}
-}
-
-func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, launchGen uint64) error {
-	if browserPath == "" || dataDirName == "" {
-		return ErrBrowserNotFound
-	}
-	if m.isLaunchStale(launchGen) {
-		return errLaunchAborted
-	}
-
-	safeDebugPort := m.prepareDebugPort()
-	if m.tryAttachExistingWindow(safeDebugPort, appHostPort, launchGen) {
-		return nil
-	}
-
-	return m.startBrowserProcess(cfg, cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, launchGen)
 }
 
 func (m *Manager) prepareDebugPort() string {
@@ -284,15 +333,36 @@ func (m *Manager) findAndFocusWindow(targetTitle, appHostPort string, targetPID 
 	return false
 }
 
-func isStandardBrowserWindow(title string) bool {
-	clean := ghostCharReplacer.Replace(strings.ToLower(title))
-	clean = strings.TrimSpace(clean)
-	for _, suffix := range standardBrowserSuffixes {
-		if strings.HasSuffix(clean, suffix) {
+func (m *Manager) syncIsolatedProcess(debugPort string, livePID uint32) {
+	if livePID == 0 {
+		return
+	}
+	actualExe := sys.ProcessExeName(livePID)
+
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	if debugPort != "" && m.debugPort != debugPort {
+		return
+	}
+	m.isolatedPID.Store(livePID)
+	if actualExe != "" {
+		m.isolatedExeName = actualExe
+	}
+}
+
+func (m *Manager) isChromiumProcessAlive(pid uint32, exeName, debugPort string) bool {
+	if debugPort != "" {
+		if livePID := sys.FindTCPListenerPID(debugPort); livePID != 0 {
+			if livePID != pid {
+				m.syncIsolatedProcess(debugPort, livePID)
+			}
 			return true
 		}
+		if m.hwnd.Load() != 0 {
+			return false
+		}
 	}
-	return false
+	return exeName != "" && sys.IsPidRunning(pid, exeName)
 }
 
 func buildBrowserArgs(cfg Config, userDataDir, finalURL, debugPort string) []string {
@@ -316,4 +386,15 @@ func buildBrowserArgs(cfg Config, userDataDir, finalURL, debugPort string) []str
 
 	args = append(args, buildProxyArgs(cfg.ProxyPort)...)
 	return args
+}
+
+func isStandardBrowserWindow(title string) bool {
+	clean := ghostCharReplacer.Replace(strings.ToLower(title))
+	clean = strings.TrimSpace(clean)
+	for _, suffix := range standardBrowserSuffixes {
+		if strings.HasSuffix(clean, suffix) {
+			return true
+		}
+	}
+	return false
 }

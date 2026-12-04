@@ -3,13 +3,11 @@ package domain
 // ================= 文件与目录名称 =================
 const (
 	AppName             = "Mihomo Tray"
-	HostTitle           = "SysTrayHost"
 	KernelExeName       = "mihomo.exe"
 	RuntimeConfigName   = "config.yaml"
 	AppConfigName       = "mihomo-tray.json"
 	ProfilesDir         = "profiles"
 	WebCacheDir         = "webcache"
-	WebViewCacheDirName = "webview2"
 	FallbackCacheAppDir = "NetTrayAgent"
 
 	// IPCNamedPipe Windows 本地管道
@@ -43,10 +41,10 @@ const (
 	TimeFormatLog = "2006-01-02 15:04:05"
 )
 
-// ================= 网络与本地回环 =================
+// ================= 网络与系统标识 =================
 const (
-	LocalhostIP                   = "127.0.0.1"
-	DefaultExternalControllerPort = "9090"
+	LocalhostIP = "127.0.0.1"
+	AppTaskName = "NetTrayAgent"
 )
 
 // ================= 系统主题 =================
@@ -72,17 +70,7 @@ func (t Theme) String() string {
 	return string(t)
 }
 
-// ================= 状态与事件 =================
-const AppTaskName = "NetTrayAgent"
-
-type AppPhase int32
-
-const (
-	PhaseInitializing AppPhase = iota
-	PhaseRunning
-	PhaseExiting
-)
-
+// ================= 操作来源 =================
 type ActionOrigin uint8
 
 const (
@@ -91,25 +79,11 @@ const (
 	OriginDashboard
 )
 
-type KernelEventType int
-
-const (
-	EventKernelReady KernelEventType = iota
-	EventKernelStopped
-	EventKernelCrashed
-	EventKernelHalted
-)
-
-type KernelEvent struct {
-	Type KernelEventType
-	Err  error
-}
-
 // ================= 默认配置策略 =================
 const (
 	// 字符串策略默认值
-	DefaultMode         = ModeRule
-	DefaultLogLevel     = "info"
+	DefaultMode        = ModeRule
+	DefaultLogLevel    = "info"
 	DefaultAppLogLevel = "error"
 
 	// 端口默认值

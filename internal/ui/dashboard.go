@@ -10,21 +10,21 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-type Dashboard struct {
+type dashboard struct {
 	engine      *Engine
 	window      *walk.MainWindow
-	ProfileView *ProfileView
+	profileView *profileView
 	lastState   domain.UIState
 }
 
-func NewDashboard(e *Engine) *Dashboard {
-	return &Dashboard{
+func newDashboard(e *Engine) *dashboard {
+	return &dashboard{
 		engine:      e,
-		ProfileView: NewProfileView(e),
+		profileView: newProfileView(e),
 	}
 }
 
-func (d *Dashboard) Show() {
+func (d *dashboard) show() {
 	if d.window == nil {
 		d.createWindow()
 		if d.window == nil {
@@ -37,7 +37,7 @@ func (d *Dashboard) Show() {
 
 	hwnd := uintptr(d.window.Handle())
 	if !d.window.Visible() {
-		d.ProfileView.RefreshData(d.lastState)
+		d.profileView.refreshData(d.lastState)
 		sys.EnsureWindowOnScreen(hwnd)
 		d.window.Show()
 		sys.ActivateWindow(hwnd)
@@ -48,17 +48,33 @@ func (d *Dashboard) Show() {
 	sys.EnsureWindowOnScreen(hwnd)
 }
 
-func (d *Dashboard) createWindow() {
+func (d *dashboard) updateState(state domain.UIState) {
+	d.lastState = state
+	if d.window == nil || !d.window.Visible() {
+		return
+	}
+	d.profileView.refreshData(state)
+}
+
+func (d *dashboard) dispose() {
+	if d.window == nil {
+		return
+	}
+	d.window.Dispose()
+	d.window = nil
+}
+
+func (d *dashboard) createWindow() {
 	err := MainWindow{
 		AssignTo: &d.window,
 		Title:    "管理配置",
-		Icon:     1,
+		Icon:     resIDAppIcon,
 		Visible:  false,
 		MinSize:  Size{Width: 700, Height: 350},
 		Size:     Size{Width: 780, Height: 450},
 		Font:     Font{Family: "Microsoft YaHei", PointSize: 10},
 		Layout:   VBox{Margins: Margins{Left: 15, Top: 15, Right: 15, Bottom: 15}, Spacing: 10},
-		Children: d.ProfileView.Declarative(),
+		Children: d.profileView.declarative(),
 	}.Create()
 
 	if err != nil {
@@ -75,22 +91,6 @@ func (d *Dashboard) createWindow() {
 	sys.CenterWindow(uintptr(d.window.Handle()))
 
 	if len(d.lastState.ProfileItems) > 0 || d.lastState.MixedPort != 0 {
-		d.ProfileView.RefreshData(d.lastState)
+		d.profileView.refreshData(d.lastState)
 	}
-}
-
-func (d *Dashboard) UpdateState(state domain.UIState) {
-	d.lastState = state
-	if d.window == nil || !d.window.Visible() {
-		return
-	}
-	d.ProfileView.RefreshData(state)
-}
-
-func (d *Dashboard) Dispose() {
-	if d.window == nil {
-		return
-	}
-	d.window.Dispose()
-	d.window = nil
 }

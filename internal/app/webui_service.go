@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"mihomo-tray/internal/config"
-	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/state"
 	"mihomo-tray/internal/webui"
 )
@@ -38,7 +37,7 @@ func NewWebUIService(cfg *config.Manager, st *state.RuntimeState, coreMgr *webui
 }
 
 func (s *WebUIService) Open(forceSync func(), onReady func()) error {
-	if s.st.GetPhase() != domain.PhaseRunning {
+	if s.st.GetPhase() != state.PhaseRunning {
 		if onReady != nil {
 			onReady()
 		}
@@ -115,7 +114,7 @@ func (s *WebUIService) schedulePending(action webUIPendingAction, forceSync func
 		return
 	}
 
-	if s.st.GetPhase() == domain.PhaseRunning {
+	if s.st.GetPhase() == state.PhaseRunning {
 		s.pending = webUIPendingNone
 		s.pendingForceSync = nil
 		s.pendingMu.Unlock()

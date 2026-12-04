@@ -28,45 +28,7 @@ var (
 	globalCallback uintptr
 )
 
-func ensureCBTHookCallback() {
-	cbtOnce.Do(func() {
-		globalCallback = syscall.NewCallback(cbtHookProc)
-	})
-}
-
-func cbtHookProc(nCode, wParam, lParam uintptr) uintptr {
-	tid := win.GetCurrentThreadId()
-
-	cbtHookMu.Lock()
-	var ctx *cbtHookContext
-	if stack := cbtHookMap[tid]; len(stack) > 0 {
-		ctx = stack[len(stack)-1]
-	}
-	cbtHookMu.Unlock()
-
-	if ctx != nil && int32(nCode) == hcbtActivate && !ctx.centered {
-		msgBoxHwnd := win.HWND(wParam)
-		if msgBoxHwnd != 0 &&
-			msgBoxHwnd != ctx.targetHWND &&
-			sys.GetWindowClassName(uintptr(msgBoxHwnd)) == dialogWindowClass {
-			ctx.centered = true
-			sys.CenterWindowOnOwner(uintptr(msgBoxHwnd), uintptr(ctx.targetHWND))
-
-			if ctx.onActivated != nil {
-				ctx.onActivated(msgBoxHwnd)
-			}
-		}
-	}
-
-	var hHook uintptr
-	if ctx != nil {
-		hHook = ctx.hHook
-	}
-	ret, _, _ := procCallNextHookEx.Call(hHook, nCode, wParam, lParam)
-	return ret
-}
-
-func ShowNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxStyle, onActivated func(hwnd win.HWND)) int {
+func showNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxStyle, onActivated func(hwnd win.HWND)) int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -139,11 +101,49 @@ func ShowNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxS
 	return walk.MsgBox(effectiveOwner, title, message, style)
 }
 
-func RunErrorDialog(owner walk.Form, title, message string) {
-	ShowNativeMsgBox(owner, title, message, walk.MsgBoxOK|walk.MsgBoxIconError, nil)
+func runErrorDialog(owner walk.Form, title, message string) {
+	showNativeMsgBox(owner, title, message, walk.MsgBoxOK|walk.MsgBoxIconError, nil)
 }
 
-func RunConfirmDialog(owner walk.Form, title, message string) bool {
-	res := ShowNativeMsgBox(owner, title, message, walk.MsgBoxOKCancel|walk.MsgBoxIconQuestion, nil)
+func runConfirmDialog(owner walk.Form, title, message string) bool {
+	res := showNativeMsgBox(owner, title, message, walk.MsgBoxOKCancel|walk.MsgBoxIconQuestion, nil)
 	return res == win.IDOK
+}
+
+func ensureCBTHookCallback() {
+	cbtOnce.Do(func() {
+		globalCallback = syscall.NewCallback(cbtHookProc)
+	})
+}
+
+func cbtHookProc(nCode, wParam, lParam uintptr) uintptr {
+	tid := win.GetCurrentThreadId()
+
+	cbtHookMu.Lock()
+	var ctx *cbtHookContext
+	if stack := cbtHookMap[tid]; len(stack) > 0 {
+		ctx = stack[len(stack)-1]
+	}
+	cbtHookMu.Unlock()
+
+	if ctx != nil && int32(nCode) == hcbtActivate && !ctx.centered {
+		msgBoxHwnd := win.HWND(wParam)
+		if msgBoxHwnd != 0 &&
+			msgBoxHwnd != ctx.targetHWND &&
+			sys.GetWindowClassName(uintptr(msgBoxHwnd)) == dialogWindowClass {
+			ctx.centered = true
+			sys.CenterWindowOnOwner(uintptr(msgBoxHwnd), uintptr(ctx.targetHWND))
+
+			if ctx.onActivated != nil {
+				ctx.onActivated(msgBoxHwnd)
+			}
+		}
+	}
+
+	var hHook uintptr
+	if ctx != nil {
+		hHook = ctx.hHook
+	}
+	ret, _, _ := procCallNextHookEx.Call(hHook, nCode, wParam, lParam)
+	return ret
 }

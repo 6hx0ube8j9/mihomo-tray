@@ -29,57 +29,22 @@ const (
 
 var ErrKernelExitedEarly = errors.New("内核进程已提前退出")
 
+type KernelEventType int
+
+const (
+	EventKernelReady KernelEventType = iota
+	EventKernelStopped
+	EventKernelCrashed
+	EventKernelHalted
+)
+
+type KernelEvent struct {
+	Type KernelEventType
+	Err  error
+}
+
 func GetKernelPath(baseDir string) string {
 	return filepath.Join(baseDir, domain.KernelExeName)
-}
-
-type sessionResult struct {
-	runDuration  time.Duration
-	wasReady     bool
-	isCrash      bool
-	timedOut     bool
-	startErr     error
-	crashLog     string
-	isAppExiting bool
-}
-
-type crashBackoff struct {
-	count      int
-	firstCrash time.Time
-	delay      time.Duration
-}
-
-func newCrashBackoff() crashBackoff {
-	return crashBackoff{delay: defaultRestartDelay}
-}
-
-func (b *crashBackoff) reset() {
-	b.count = 0
-	b.firstCrash = time.Time{}
-	b.delay = defaultRestartDelay
-}
-
-func (b *crashBackoff) recordCrash(runDuration time.Duration) bool {
-	if runDuration >= quickCrashThreshold {
-		return false
-	}
-
-	now := time.Now()
-	if b.firstCrash.IsZero() || now.Sub(b.firstCrash) >= maxCrashWindow {
-		b.firstCrash = now
-		b.count = 1
-	} else {
-		b.count++
-	}
-	return b.count >= maxConsecutiveCrash
-}
-
-func (b *crashBackoff) advanceDelay() {
-	next := b.delay * 2
-	if next > maxRestartDelay {
-		next = maxRestartDelay
-	}
-	b.delay = next
 }
 
 type KernelManager struct {
@@ -104,16 +69,7 @@ func NewKernelManager(baseDir string, api *APIClient) *KernelManager {
 	}
 }
 
-func (km *KernelManager) Close() {
-	if km.runner != nil {
-		km.runner.Close()
-	}
-	if km.logger != nil {
-		_ = km.logger.Close()
-	}
-}
-
-func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.KernelEvent) {
+func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- KernelEvent) {
 	backoff := newCrashBackoff()
 	km.runner.CleanupOrphans()
 
@@ -136,29 +92,29 @@ func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.Ke
 
 		if km.currentGen() != sessionGen {
 			backoff.reset()
-			if !emitKernelEvent(ctx, eventCh, domain.KernelEvent{Type: domain.EventKernelStopped}) {
+			if !emitKernelEvent(ctx, eventCh, KernelEvent{Type: EventKernelStopped}) {
 				return
 			}
 			continue
 		}
 
-		var exitEvent domain.KernelEventType
+		var exitEvent KernelEventType
 		var haltErr error
 		halted := false
 
 		if res.isCrash {
 			halted, haltErr = km.handleSessionCrash(res, sessionGen, &backoff)
 			if halted {
-				exitEvent = domain.EventKernelHalted
+				exitEvent = EventKernelHalted
 			} else {
-				exitEvent = domain.EventKernelCrashed
+				exitEvent = EventKernelCrashed
 			}
 		} else {
 			backoff.reset()
-			exitEvent = domain.EventKernelStopped
+			exitEvent = EventKernelStopped
 		}
 
-		if !emitKernelEvent(ctx, eventCh, domain.KernelEvent{Type: exitEvent, Err: haltErr}) {
+		if !emitKernelEvent(ctx, eventCh, KernelEvent{Type: exitEvent, Err: haltErr}) {
 			return
 		}
 
@@ -167,68 +123,6 @@ func (km *KernelManager) RunDaemon(ctx context.Context, eventCh chan<- domain.Ke
 		}
 
 		km.waitBackoff(ctx, backoff.delay)
-	}
-}
-
-func emitKernelEvent(ctx context.Context, eventCh chan<- domain.KernelEvent, ev domain.KernelEvent) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case eventCh <- ev:
-		return true
-	}
-}
-
-func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- domain.KernelEvent) sessionResult {
-	absBaseDir, _ := filepath.Abs(km.baseDir)
-	target := GetKernelPath(absBaseDir)
-	runtimeAbs := filepath.Join(absBaseDir, domain.RuntimeConfigName)
-	args := []string{"-d", ".", "-f", runtimeAbs}
-
-	errBuf := logger.NewTailBuffer()
-	startTime := time.Now()
-
-	if err := km.runner.Start(absBaseDir, target, args, errBuf); err != nil {
-		return sessionResult{
-			isCrash:      true,
-			startErr:     err,
-			isAppExiting: ctx.Err() != nil || sys.IsSystemShuttingDown(),
-		}
-	}
-	if km.api != nil {
-		defer km.api.CloseIdleConnections()
-	}
-
-	readyCtx, cancelReady := context.WithTimeout(ctx, readyTimeout)
-	readyErr := km.WaitForReady(readyCtx)
-	cancelReady()
-
-	timedOut := false
-	switch readyErr {
-	case nil:
-		if !emitKernelEvent(ctx, eventCh, domain.KernelEvent{Type: domain.EventKernelReady}) {
-			km.runner.Kill()
-		}
-	case context.DeadlineExceeded:
-		if !km.runner.IsKilledByUs() && ctx.Err() == nil {
-			timedOut = true
-			km.runner.Kill()
-		}
-	}
-
-	waitErr := km.runner.Wait(ctx)
-	runDuration := time.Since(startTime)
-
-	isAppExiting := ctx.Err() != nil || sys.IsSystemShuttingDown()
-	isCrash := !isAppExiting && (timedOut || ((waitErr != nil || readyErr != nil) && !km.runner.IsKilledByUs()))
-
-	return sessionResult{
-		runDuration:  runDuration,
-		wasReady:     readyErr == nil,
-		isCrash:      isCrash,
-		timedOut:     timedOut,
-		crashLog:     strings.TrimSpace(errBuf.String()),
-		isAppExiting: isAppExiting,
 	}
 }
 
@@ -270,6 +164,104 @@ func (km *KernelManager) WaitForReady(ctx context.Context) error {
 				hasLoggedSlow = true
 			}
 		}
+	}
+}
+
+func (km *KernelManager) Restart() {
+	km.mu.Lock()
+	km.gen++
+	km.isPaused = false
+	km.mu.Unlock()
+
+	km.KillCurrent()
+	select {
+	case km.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (km *KernelManager) HaltDaemon() {
+	km.mu.Lock()
+	km.isPaused = true
+	select {
+	case <-km.wakeCh:
+	default:
+	}
+	km.mu.Unlock()
+	km.KillCurrent()
+}
+
+func (km *KernelManager) KillCurrent() {
+	if km.runner != nil {
+		km.runner.Kill()
+	}
+}
+
+func (km *KernelManager) IsPaused() bool {
+	km.mu.Lock()
+	defer km.mu.Unlock()
+	return km.isPaused
+}
+
+func (km *KernelManager) Close() {
+	if km.runner != nil {
+		km.runner.Close()
+	}
+	if km.logger != nil {
+		_ = km.logger.Close()
+	}
+}
+
+func (km *KernelManager) runSession(ctx context.Context, eventCh chan<- KernelEvent) sessionResult {
+	absBaseDir, _ := filepath.Abs(km.baseDir)
+	target := GetKernelPath(absBaseDir)
+	runtimeAbs := filepath.Join(absBaseDir, domain.RuntimeConfigName)
+	args := []string{"-d", ".", "-f", runtimeAbs}
+
+	errBuf := logger.NewTailBuffer()
+	startTime := time.Now()
+
+	if err := km.runner.Start(absBaseDir, target, args, errBuf); err != nil {
+		return sessionResult{
+			isCrash:      true,
+			startErr:     err,
+			isAppExiting: ctx.Err() != nil || sys.IsSystemShuttingDown(),
+		}
+	}
+	if km.api != nil {
+		defer km.api.CloseIdleConnections()
+	}
+
+	readyCtx, cancelReady := context.WithTimeout(ctx, readyTimeout)
+	readyErr := km.WaitForReady(readyCtx)
+	cancelReady()
+
+	timedOut := false
+	switch readyErr {
+	case nil:
+		if !emitKernelEvent(ctx, eventCh, KernelEvent{Type: EventKernelReady}) {
+			km.runner.Kill()
+		}
+	case context.DeadlineExceeded:
+		if !km.runner.IsKilledByUs() && ctx.Err() == nil {
+			timedOut = true
+			km.runner.Kill()
+		}
+	}
+
+	waitErr := km.runner.Wait(ctx)
+	runDuration := time.Since(startTime)
+
+	isAppExiting := ctx.Err() != nil || sys.IsSystemShuttingDown()
+	isCrash := !isAppExiting && (timedOut || ((waitErr != nil || readyErr != nil) && !km.runner.IsKilledByUs()))
+
+	return sessionResult{
+		runDuration:  runDuration,
+		wasReady:     readyErr == nil,
+		isCrash:      isCrash,
+		timedOut:     timedOut,
+		crashLog:     strings.TrimSpace(errBuf.String()),
+		isAppExiting: isAppExiting,
 	}
 }
 
@@ -414,39 +406,61 @@ func (km *KernelManager) waitBackoff(ctx context.Context, d time.Duration) {
 	}
 }
 
-func (km *KernelManager) HaltDaemon() {
-	km.mu.Lock()
-	km.isPaused = true
-	select {
-	case <-km.wakeCh:
-	default:
+type sessionResult struct {
+	runDuration  time.Duration
+	wasReady     bool
+	isCrash      bool
+	timedOut     bool
+	startErr     error
+	crashLog     string
+	isAppExiting bool
+}
+
+type crashBackoff struct {
+	count      int
+	firstCrash time.Time
+	delay      time.Duration
+}
+
+func newCrashBackoff() crashBackoff {
+	return crashBackoff{delay: defaultRestartDelay}
+}
+
+func (b *crashBackoff) reset() {
+	b.count = 0
+	b.firstCrash = time.Time{}
+	b.delay = defaultRestartDelay
+}
+
+func (b *crashBackoff) recordCrash(runDuration time.Duration) bool {
+	if runDuration >= quickCrashThreshold {
+		return false
 	}
-	km.mu.Unlock()
-	km.KillCurrent()
-}
 
-func (km *KernelManager) IsPaused() bool {
-	km.mu.Lock()
-	defer km.mu.Unlock()
-	return km.isPaused
-}
-
-func (km *KernelManager) KillCurrent() {
-	if km.runner != nil {
-		km.runner.Kill()
+	now := time.Now()
+	if b.firstCrash.IsZero() || now.Sub(b.firstCrash) >= maxCrashWindow {
+		b.firstCrash = now
+		b.count = 1
+	} else {
+		b.count++
 	}
+	return b.count >= maxConsecutiveCrash
 }
 
-func (km *KernelManager) Restart() {
-	km.mu.Lock()
-	km.gen++
-	km.isPaused = false
-	km.mu.Unlock()
+func (b *crashBackoff) advanceDelay() {
+	next := b.delay * 2
+	if next > maxRestartDelay {
+		next = maxRestartDelay
+	}
+	b.delay = next
+}
 
-	km.KillCurrent()
+func emitKernelEvent(ctx context.Context, eventCh chan<- KernelEvent, ev KernelEvent) bool {
 	select {
-	case km.wakeCh <- struct{}{}:
-	default:
+	case <-ctx.Done():
+		return false
+	case eventCh <- ev:
+		return true
 	}
 }
 
@@ -516,7 +530,7 @@ func parseKernelLogLine(raw string) (isError bool, isFatal bool, msg string) {
 		}
 	}
 
-    if strings.HasPrefix(lower, "fata[") || strings.Contains(lower, "[fatal]") {
+	if strings.HasPrefix(lower, "fata[") || strings.Contains(lower, "[fatal]") {
 		if _, after, ok := strings.Cut(line, "]"); ok {
 			if trimmed := strings.TrimSpace(after); trimmed != "" {
 				return true, true, trimmed

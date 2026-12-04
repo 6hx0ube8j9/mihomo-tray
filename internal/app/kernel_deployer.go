@@ -31,7 +31,7 @@ func NewKernelDeployer(cfg *config.Manager, st *state.RuntimeState, kernel *core
 }
 
 func (d *KernelDeployer) IsKernelRunning() bool {
-	return d.st.GetPhase() == domain.PhaseRunning && !d.kernel.IsPaused()
+	return d.st.GetPhase() == state.PhaseRunning && !d.kernel.IsPaused()
 }
 
 func (d *KernelDeployer) LastRestartOrigin() domain.ActionOrigin {
@@ -151,7 +151,7 @@ func (d *KernelDeployer) restartProcess(ctx context.Context) {
 		d.st.SetTunRequestedTime(time.Now())
 	}
 	d.lastRestartOrigin.Store(uint32(actionOriginFrom(ctx)))
-	d.st.SetPhase(domain.PhaseInitializing)
+	d.st.SetPhase(state.PhaseInitializing)
 	d.kernel.Restart()
 }
 

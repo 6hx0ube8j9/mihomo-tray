@@ -11,6 +11,19 @@ import (
 
 const defaultWebUIHost = domain.LocalhostIP
 
+func buildFinalURL(cfg Config) (string, string) {
+	host, port, appHostPort := parseAPIAddress(cfg.APIAddr)
+
+	var finalURL string
+	if cfg.RemoteWebUI {
+		finalURL = buildRemoteWebUIURL(cfg.RemoteWebUIURL, host, port, cfg.Secret)
+	} else {
+		finalURL = buildLocalWebUIURL(host, port, cfg.Secret, cfg.UIName)
+	}
+
+	return finalURL, appHostPort
+}
+
 func parseAPIAddress(apiAddr string) (host string, port string, appHostPort string) {
 	cleanAddr := strings.TrimRight(strings.TrimSpace(apiAddr), "/")
 	cleanAddr = strings.TrimPrefix(strings.TrimPrefix(cleanAddr, "http://"), "https://")
@@ -22,11 +35,7 @@ func parseAPIAddress(apiAddr string) (host string, port string, appHostPort stri
 	}
 
 	if port == "" {
-		_, defaultPort, _ := net.SplitHostPort(domain.DefaultExternalController)
-		port = defaultPort
-		if port == "" {
-			port = domain.DefaultExternalControllerPort
-		}
+		_, port, _ = net.SplitHostPort(domain.DefaultExternalController)
 	}
 
 	if host == "" {
@@ -36,14 +45,6 @@ func parseAPIAddress(apiAddr string) (host string, port string, appHostPort stri
 	}
 
 	return host, port, net.JoinHostPort(host, port)
-}
-
-func buildQueryArgs(host, port, secret string) string {
-	q := url.Values{}
-	q.Set("hostname", host)
-	q.Set("port", port)
-	q.Set("secret", secret)
-	return q.Encode()
 }
 
 func buildLocalWebUIURL(host, port, secret, uiName string) string {
@@ -102,15 +103,10 @@ func buildRemoteWebUIURL(customURL, host, port, secret string) string {
 	}
 }
 
-func buildFinalURL(cfg Config) (string, string) {
-	host, port, appHostPort := parseAPIAddress(cfg.APIAddr)
-
-	var finalURL string
-	if cfg.RemoteWebUI {
-		finalURL = buildRemoteWebUIURL(cfg.RemoteWebUIURL, host, port, cfg.Secret)
-	} else {
-		finalURL = buildLocalWebUIURL(host, port, cfg.Secret, cfg.UIName)
-	}
-
-	return finalURL, appHostPort
+func buildQueryArgs(host, port, secret string) string {
+	q := url.Values{}
+	q.Set("hostname", host)
+	q.Set("port", port)
+	q.Set("secret", secret)
+	return q.Encode()
 }

@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/Microsoft/go-winio"
-
-	"mihomo-tray/internal/domain"
 )
 
 const (
@@ -43,6 +41,20 @@ type APIClient struct {
 type APIError struct {
 	StatusCode int
 	Message    string
+}
+
+type KernelStatus struct {
+	Mode         string `json:"mode"`
+	LogLevel     string `json:"log-level"`
+	AllowLan     bool   `json:"allow-lan"`
+	UnifiedDelay bool   `json:"unified-delay"`
+	MixedPort    int    `json:"mixed-port"`
+	Port         int    `json:"port"`
+	SocksPort    int    `json:"socks-port"`
+	Tun          struct {
+		Enable bool   `json:"enable"`
+		Device string `json:"device"`
+	} `json:"tun"`
 }
 
 func (e *APIError) Error() string {
@@ -156,7 +168,7 @@ func (c *APIClient) SyncConfigToKernel(ctx context.Context, payload map[string]a
 	return err
 }
 
-func (c *APIClient) GetKernelStatus(ctx context.Context) (*domain.KernelStatus, error) {
+func (c *APIClient) GetKernelStatus(ctx context.Context) (*KernelStatus, error) {
 	reqCtx, cancel := withDefaultTimeout(ctx, defaultAPITimeout)
 	defer cancel()
 
@@ -165,7 +177,7 @@ func (c *APIClient) GetKernelStatus(ctx context.Context) (*domain.KernelStatus, 
 		return nil, err
 	}
 
-	var status domain.KernelStatus
+	var status KernelStatus
 	if err := json.Unmarshal(body, &status); err != nil {
 		return nil, fmt.Errorf("json unmarshal: %w", err)
 	}

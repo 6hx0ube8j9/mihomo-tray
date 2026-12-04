@@ -30,6 +30,15 @@ const (
 	directFallbackAttempts   = 2
 )
 
+type FetchResult struct {
+	TempPath           string
+	Upload             int64
+	Download           int64
+	Total              int64
+	Expire             int64
+	UsedDirectFallback bool
+}
+
 var ErrRemoteHTML = errors.New("订阅返回内容为 HTML 网页")
 
 type RemoteStatusError struct {
@@ -96,7 +105,7 @@ func shouldFallbackToDirect(ctx context.Context, err error) bool {
 	return true
 }
 
-func (m *Manager) FetchRemoteProfile(ctx context.Context, targetRelPath, subURL, proxyPort string) (*domain.FetchResult, error) {
+func (m *Manager) FetchRemoteProfile(ctx context.Context, targetRelPath, subURL, proxyPort string) (*FetchResult, error) {
 	subURL = strings.TrimSpace(subURL)
 	proxyPort = strings.TrimSpace(proxyPort)
 
@@ -152,7 +161,7 @@ func (m *Manager) FetchRemoteProfile(ctx context.Context, targetRelPath, subURL,
 	})
 }
 
-func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetchOptions) (*domain.FetchResult, error) {
+func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetchOptions) (*FetchResult, error) {
 	if opts.maxAttempts < 1 {
 		opts.maxAttempts = 1
 	}
@@ -242,7 +251,7 @@ func (m *Manager) fetchWithOptions(ctx context.Context, subURL string, opts fetc
 		return nil, &nonFallbackError{err: err}
 	}
 
-	res := &domain.FetchResult{TempPath: tmpName}
+	res := &FetchResult{TempPath: tmpName}
 
 	if userInfo := resp.Header.Get("subscription-userinfo"); userInfo != "" {
 		for _, part := range strings.Split(userInfo, ";") {

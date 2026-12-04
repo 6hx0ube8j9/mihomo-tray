@@ -10,11 +10,11 @@ import (
 	"mihomo-tray/internal/domain"
 )
 
-type ProfileView struct {
-	engine     *Engine
-	tableView  *walk.TableView
-	model      *ProfileModel
-	portsLabel *walk.Label
+type profileView struct {
+	engine          *Engine
+	tableView       *walk.TableView
+	model           *profileModel
+	portsValueLabel *walk.Label
 
 	actionSwitch       *walk.Action
 	actionEditText     *walk.Action
@@ -30,26 +30,26 @@ type ProfileView struct {
 	isUpdatingProfiles bool
 }
 
-type ProfileModel struct {
+type profileModel struct {
 	walk.TableModelBase
-	Items []domain.UIProfileItem
+	items []domain.UIProfileItem
 }
 
-func NewProfileView(e *Engine) *ProfileView {
-	return &ProfileView{
+func newProfileView(e *Engine) *profileView {
+	return &profileView{
 		engine: e,
-		model:  &ProfileModel{Items: []domain.UIProfileItem{}},
+		model:  &profileModel{items: []domain.UIProfileItem{}},
 	}
 }
 
-func (v *ProfileView) Declarative() []Widget {
+func (v *profileView) declarative() []Widget {
 	sendWithSelected := func(action string) {
 		if v.tableView == nil {
 			return
 		}
 		idx := v.tableView.CurrentIndex()
-		if idx >= 0 && idx < len(v.model.Items) {
-			v.engine.SendDashboardCommand(action, v.model.Items[idx].Path)
+		if idx >= 0 && idx < len(v.model.items) {
+			v.engine.sendDashboardCommand(action, v.model.items[idx].Path)
 		}
 	}
 
@@ -58,28 +58,38 @@ func (v *ProfileView) Declarative() []Widget {
 			return
 		}
 		idx := v.tableView.CurrentIndex()
-		if idx < 0 || idx >= len(v.model.Items) {
+		if idx < 0 || idx >= len(v.model.items) {
 			return
 		}
-		item := v.model.Items[idx]
+		item := v.model.items[idx]
 		if item.IsActive {
-			v.engine.SendDashboardCommand(domain.ActionReloadConfig, "")
+			v.engine.sendDashboardCommand(domain.ActionReloadConfig, "")
 			return
 		}
-		v.engine.SendDashboardCommand(domain.ActionSwitchProfile, item.Path)
+		v.engine.sendDashboardCommand(domain.ActionSwitchProfile, item.Path)
 	}
 
 	return []Widget{
 		Composite{
 			Layout: HBox{MarginsZero: true, Spacing: 12},
 			Children: []Widget{
-				PushButton{Text: "添加配置文件", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestAddProfile, "") }},
-				PushButton{Text: "更改代理端口", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestEditPort, "") }},
-				PushButton{Text: "Web 面板设置", OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionRequestEditController, "") }},
+				PushButton{Text: "添加配置文件", OnClicked: func() { v.engine.sendDashboardCommand(domain.ActionRequestAddProfile, "") }},
+				PushButton{Text: "更改代理端口", OnClicked: func() { v.engine.sendDashboardCommand(domain.ActionRequestEditPort, "") }},
+				PushButton{Text: "Web 面板设置", OnClicked: func() { v.engine.sendDashboardCommand(domain.ActionRequestEditController, "") }},
 				HSpacer{},
-				Label{
-					AssignTo: &v.portsLabel,
-					Font:     Font{Family: "Consolas", PointSize: 9},
+				Composite{
+					Layout: HBox{MarginsZero: true, Spacing: 4},
+					Children: []Widget{
+						Label{
+							Text: "Mixed\nSocks\nHTTP(S)",
+							Font: Font{Family: "Tahoma", PointSize: 9},
+						},
+						Label{
+							AssignTo: &v.portsValueLabel,
+							Text:     ": 0\n: 0\n: 0",
+							Font:     Font{Family: "Tahoma", PointSize: 9},
+						},
+					},
 				},
 			},
 		},
@@ -133,7 +143,7 @@ func (v *ProfileView) Declarative() []Widget {
 							Text:      "更新全部",
 							Enabled:   false,
 							MinSize:   Size{Width: 90},
-							OnClicked: func() { v.engine.SendDashboardCommand(domain.ActionUpdateAllRemoteProfiles, "") },
+							OnClicked: func() { v.engine.sendDashboardCommand(domain.ActionUpdateAllRemoteProfiles, "") },
 						},
 						VSpacer{},
 					},
@@ -143,7 +153,7 @@ func (v *ProfileView) Declarative() []Widget {
 	}
 }
 
-func (v *ProfileView) RefreshData(state domain.UIState) {
+func (v *profileView) refreshData(state domain.UIState) {
 	v.isBusy = state.IsBusy
 	v.isUpdatingProfiles = state.IsUpdatingProfiles
 
@@ -152,23 +162,23 @@ func (v *ProfileView) RefreshData(state domain.UIState) {
 	v.updateActionState()
 }
 
-func (v *ProfileView) updatePortsLabel(state domain.UIState) {
-	if v.portsLabel == nil {
+func (v *profileView) updatePortsLabel(state domain.UIState) {
+	if v.portsValueLabel == nil {
 		return
 	}
-	newPortText := fmt.Sprintf("Mixed  : %d\nSocks  : %d\nHTTP(S): %d", state.MixedPort, state.SocksPort, state.HttpPort)
-	if v.portsLabel.Text() != newPortText {
-		v.portsLabel.SetText(newPortText)
+	newPortText := fmt.Sprintf(": %d\n: %d\n: %d", state.MixedPort, state.SocksPort, state.HttpPort)
+	if v.portsValueLabel.Text() != newPortText {
+		_ = v.portsValueLabel.SetText(newPortText)
 	}
 }
 
-func (v *ProfileView) renderTableItems(items []domain.UIProfileItem) {
+func (v *profileView) renderTableItems(items []domain.UIProfileItem) {
 	if v.tableView == nil {
-		v.model.Items = items
+		v.model.items = items
 		return
 	}
 
-	if v.isStructurallyEqual(v.model.Items, items) {
+	if profilesStructurallyEqual(v.model.items, items) {
 		v.fastUpdateTable(items)
 		return
 	}
@@ -176,25 +186,25 @@ func (v *ProfileView) renderTableItems(items []domain.UIProfileItem) {
 	v.fullRebuildTable(items)
 }
 
-func (v *ProfileView) fastUpdateTable(items []domain.UIProfileItem) {
+func (v *profileView) fastUpdateTable(items []domain.UIProfileItem) {
 	for i := range items {
-		if v.model.Items[i] != items[i] {
-			v.model.Items[i] = items[i]
+		if v.model.items[i] != items[i] {
+			v.model.items[i] = items[i]
 			v.model.PublishRowChanged(i)
 		}
 	}
 }
 
-func (v *ProfileView) fullRebuildTable(items []domain.UIProfileItem) {
+func (v *profileView) fullRebuildTable(items []domain.UIProfileItem) {
 	var selectedPath string
-	if idx := v.tableView.CurrentIndex(); idx >= 0 && idx < len(v.model.Items) {
-		selectedPath = v.model.Items[idx].Path
+	if idx := v.tableView.CurrentIndex(); idx >= 0 && idx < len(v.model.items) {
+		selectedPath = v.model.items[idx].Path
 	}
 
 	v.tableView.SetSuspended(true)
 	defer v.tableView.SetSuspended(false)
 
-	v.model.Items = items
+	v.model.items = items
 	v.model.PublishRowsReset()
 
 	if selectedPath != "" {
@@ -207,21 +217,9 @@ func (v *ProfileView) fullRebuildTable(items []domain.UIProfileItem) {
 	}
 }
 
-func (v *ProfileView) isStructurallyEqual(oldItems, newItems []domain.UIProfileItem) bool {
-	if len(oldItems) != len(newItems) {
-		return false
-	}
-	for i := range oldItems {
-		if oldItems[i].Path != newItems[i].Path || oldItems[i].IsRemote != newItems[i].IsRemote {
-			return false
-		}
-	}
-	return true
-}
-
-func (v *ProfileView) updateActionState() {
+func (v *profileView) updateActionState() {
 	hasRemote := false
-	for _, item := range v.model.Items {
+	for _, item := range v.model.items {
 		if item.IsRemote {
 			hasRemote = true
 			break
@@ -243,13 +241,13 @@ func (v *ProfileView) updateActionState() {
 		return
 	}
 	idx := v.tableView.CurrentIndex()
-	hasSelection := idx >= 0 && idx < len(v.model.Items)
+	hasSelection := idx >= 0 && idx < len(v.model.items)
 
 	switchText := "切换配置"
 	var canSwitch, canEditInfo, canUpdate, canDelete, canMoveUp, canMoveDown bool
 
 	if hasSelection {
-		item := v.model.Items[idx]
+		item := v.model.items[idx]
 		if item.IsActive {
 			switchText = "重新加载"
 		}
@@ -258,7 +256,7 @@ func (v *ProfileView) updateActionState() {
 		canUpdate = item.IsRemote && !v.isUpdatingProfiles && !item.IsUpdating
 		canDelete = !v.isBusy && !item.IsUpdating
 		canMoveUp = idx > 0
-		canMoveDown = idx < len(v.model.Items)-1
+		canMoveDown = idx < len(v.model.items)-1
 	}
 
 	safelySetText(v.actionSwitch, switchText)
@@ -278,12 +276,12 @@ func (v *ProfileView) updateActionState() {
 	}
 }
 
-func (m *ProfileModel) RowCount() int {
-	return len(m.Items)
+func (m *profileModel) RowCount() int {
+	return len(m.items)
 }
 
-func (m *ProfileModel) Value(row, col int) interface{} {
-	item := m.Items[row]
+func (m *profileModel) Value(row, col int) any {
+	item := m.items[row]
 	switch col {
 	case 0:
 		if item.IsPending {
@@ -317,4 +315,16 @@ func (m *ProfileModel) Value(row, col int) interface{} {
 		return item.LastUpdate
 	}
 	return ""
+}
+
+func profilesStructurallyEqual(oldItems, newItems []domain.UIProfileItem) bool {
+	if len(oldItems) != len(newItems) {
+		return false
+	}
+	for i := range oldItems {
+		if oldItems[i].Path != newItems[i].Path || oldItems[i].IsRemote != newItems[i].IsRemote {
+			return false
+		}
+	}
+	return true
 }

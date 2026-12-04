@@ -83,7 +83,7 @@ type ProbeResult struct {
 }
 
 func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
-	if p.st.IsExiting() || p.st.IsActionBusy() || p.st.GetPhase() != domain.PhaseRunning {
+	if p.st.IsExiting() || p.st.IsActionBusy() || p.st.GetPhase() != state.PhaseRunning {
 		return ProbeResult{}
 	}
 
@@ -95,7 +95,7 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 		return ProbeResult{}
 	}
 
-	if p.st.IsExiting() || p.st.IsActionBusy() || p.st.GetPhase() != domain.PhaseRunning {
+	if p.st.IsExiting() || p.st.IsActionBusy() || p.st.GetPhase() != state.PhaseRunning {
 		return ProbeResult{}
 	}
 

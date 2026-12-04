@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,23 +89,6 @@ type ProfileItem struct {
 	Name   string      `json:"name"`
 	Path   string      `json:"path"`
 	Remote *RemoteMeta `json:"remote,omitempty"`
-}
-
-func (p ProfileItem) Clone() ProfileItem {
-	if p.Remote != nil {
-		r := *p.Remote
-		p.Remote = &r
-	}
-	return p
-}
-
-type FetchResult struct {
-	TempPath           string
-	Upload             int64
-	Download           int64
-	Total              int64
-	Expire             int64
-	UsedDirectFallback bool
 }
 
 func DefaultTrayConfig() TrayConfig {
@@ -206,12 +188,12 @@ func (c TrayConfig) ControllerSettings() ControllerSettings {
 	}
 }
 
-func TruncateMiddle(name string) string {
-	r := []rune(name)
-	if len(r) <= 14 {
-		return name
+func (p ProfileItem) Clone() ProfileItem {
+	if p.Remote != nil {
+		r := *p.Remote
+		p.Remote = &r
 	}
-	return string(r[:8]) + "..." + string(r[len(r)-6:])
+	return p
 }
 
 func (p ProfileItem) IsRemote() bool {
@@ -220,25 +202,6 @@ func (p ProfileItem) IsRemote() bool {
 
 func (p ProfileItem) IsAutoUpdateEnabled() bool {
 	return p.IsRemote() && p.Remote.AutoUpdate && p.Remote.Interval > 0
-}
-
-func (p ProfileItem) FormatLastUpdateText() string {
-	if !p.IsRemote() || p.Remote.LastUpdate <= 0 {
-		return "从未更新"
-	}
-
-	diff := time.Since(time.Unix(p.Remote.LastUpdate, 0))
-	if diff < time.Minute {
-		return "刚刚"
-	}
-
-	if days := int(diff / (24 * time.Hour)); days >= 1 {
-		return fmt.Sprintf("%d 天前", days)
-	}
-	if hours := int(diff / time.Hour); hours >= 1 {
-		return fmt.Sprintf("%d 小时前", hours)
-	}
-	return fmt.Sprintf("%d 分钟前", int(diff/time.Minute))
 }
 
 func (p ProfileItem) IsUpdateDue() bool {

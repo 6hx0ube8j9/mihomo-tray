@@ -39,7 +39,7 @@ type Application struct {
 	WebUIService   *WebUIService
 	Presenter      *Presenter
 
-	kernelEventCh   chan domain.KernelEvent
+	kernelEventCh   chan core.KernelEvent
 	tunEventCh      chan struct{}
 	proxyStatusCh   chan sys.ProxyStatus
 	themeEventCh    chan bool
@@ -60,7 +60,7 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 		Kernel:          kernel,
 		API:             api,
 		WebUI:           webui.NewManager(),
-		kernelEventCh:   make(chan domain.KernelEvent, 10),
+		kernelEventCh:   make(chan core.KernelEvent, 10),
 		tunEventCh:      make(chan struct{}, 1),
 		proxyStatusCh:   make(chan sys.ProxyStatus, 5),
 		themeEventCh:    make(chan bool, 1),
@@ -128,33 +128,11 @@ func (a *Application) Bootstrap(ctx context.Context) {
 	go a.eventLoop(ctx)
 }
 
-func (a *Application) ExitForRestart() {
-	slog.Info("提权交接，退出当前实例")
-	a.State.ForceExitPhase()
-
-	if a.ui == nil {
-		a.SafeShutdown(nil)
-		os.Exit(0)
-		return
+func (a *Application) ForceSyncAPI() {
+	select {
+	case a.apiPollCh <- struct{}{}:
+	default:
 	}
-
-	a.ui.Exit()
-}
-
-func (a *Application) SafeShutdown(cancel context.CancelFunc) {
-	a.shutdownOnce.Do(func() {
-		a.State.ForceExitPhase()
-		a.WebUIService.CancelPending()
-		a.WebUI.Cleanup()
-		a.ProxyGuard.SafeShutdownCleanup()
-
-		if cancel != nil {
-			cancel()
-		}
-
-		a.Kernel.Close()
-		slog.Info("应用已退出")
-	})
 }
 
 func (a *Application) FallbackToEmpty(ctx context.Context, reason string) {
@@ -182,51 +160,33 @@ func (a *Application) FallbackToEmpty(ctx context.Context, reason string) {
 	a.Presenter.PushUIState()
 }
 
-func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPath string) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("后台重载异常", "path", targetRelPath, "panic", r)
+func (a *Application) ExitForRestart() {
+	slog.Info("提权交接，退出当前实例")
+	a.State.ForceExitPhase()
+
+	if a.ui == nil {
+		a.SafeShutdown(nil)
+		os.Exit(0)
+		return
+	}
+
+	a.ui.Exit()
+}
+
+func (a *Application) SafeShutdown(cancel context.CancelFunc) {
+	a.shutdownOnce.Do(func() {
+		a.State.ForceExitPhase()
+		a.WebUIService.CancelPending()
+		a.WebUI.Cleanup()
+		a.ProxyGuard.SafeShutdownCleanup()
+
+		if cancel != nil {
+			cancel()
 		}
-	}()
 
-	if a.State.IsExiting() || ctx.Err() != nil || a.Cfg.GetActivePath() != targetRelPath {
-		return
-	}
-	if !a.KernelDeployer.IsKernelRunning() {
-		slog.Debug("内核未就绪，跳过后台重载", "path", targetRelPath)
-		return
-	}
-
-	if !a.State.TryBeginAction(state.ActionReload) {
-		slog.Debug("系统繁忙，跳过后台重载", "path", targetRelPath)
-		return
-	}
-
-	a.Presenter.ForcePushUIState()
-	defer func() {
-		a.State.EndAction()
-		a.Presenter.ForcePushUIState()
-	}()
-
-	if a.State.IsExiting() || ctx.Err() != nil || a.Cfg.GetActivePath() != targetRelPath {
-		return
-	}
-	if !a.KernelDeployer.IsKernelRunning() {
-		slog.Debug("内核未就绪，跳过后台重载", "path", targetRelPath)
-		return
-	}
-
-	if err := a.KernelDeployer.ReloadConfig(ctx); err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return
-		}
-		slog.Error("后台重载失败", "path", targetRelPath, "err", err)
-		return
-	}
-
-	a.ProxyGuard.Sync()
-	a.ForceSyncAPI()
-	a.WebUIService.ReloadIfActive()
+		a.Kernel.Close()
+		slog.Info("应用已退出")
+	})
 }
 
 func (a *Application) eventLoop(ctx context.Context) {
@@ -299,10 +259,10 @@ func (a *Application) eventLoop(ctx context.Context) {
 
 		case event := <-a.kernelEventCh:
 			switch event.Type {
-			case domain.EventKernelReady:
+			case core.EventKernelReady:
 				slog.Info("内核已就绪")
 				a.KernelDeployer.ClearRestartOrigin()
-				a.State.SetPhase(domain.PhaseRunning)
+				a.State.SetPhase(state.PhaseRunning)
 				if a.Cfg.GetConfig().Config.Tun.Enable {
 					a.State.SetTunRequestedTime(time.Now())
 				}
@@ -313,19 +273,19 @@ func (a *Application) eventLoop(ctx context.Context) {
 				a.WebUIService.OnKernelReady()
 				continue
 
-			case domain.EventKernelStopped:
+			case core.EventKernelStopped:
 				slog.Info("内核已停止")
-				a.State.SetPhase(domain.PhaseInitializing)
+				a.State.SetPhase(state.PhaseInitializing)
 				a.ProxyGuard.Sync()
 
-			case domain.EventKernelCrashed:
-				a.State.SetPhase(domain.PhaseInitializing)
+			case core.EventKernelCrashed:
+				a.State.SetPhase(state.PhaseInitializing)
 				a.ProxyGuard.Sync()
 
-			case domain.EventKernelHalted:
+			case core.EventKernelHalted:
 				origin := a.KernelDeployer.LastRestartOrigin()
 				a.KernelDeployer.ClearRestartOrigin()
-				a.State.SetPhase(domain.PhaseInitializing)
+				a.State.SetPhase(state.PhaseInitializing)
 				a.ProxyGuard.Sync()
 				a.WebUIService.CancelPending()
 				if origin != domain.OriginSystem && event.Err != nil && !a.State.IsExiting() && !errors.Is(event.Err, context.Canceled) {
@@ -335,7 +295,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 			a.Presenter.PushUIState()
 
 		case <-a.tunEventCh:
-			if !a.State.IsExiting() && !a.State.IsActionBusy() && a.State.GetPhase() == domain.PhaseRunning {
+			if !a.State.IsExiting() && !a.State.IsActionBusy() && a.State.GetPhase() == state.PhaseRunning {
 				a.ForceSyncAPI()
 			}
 
@@ -357,9 +317,49 @@ func (a *Application) eventLoop(ctx context.Context) {
 	}
 }
 
-func (a *Application) ForceSyncAPI() {
-	select {
-	case a.apiPollCh <- struct{}{}:
-	default:
+func (a *Application) silentReloadActiveProfile(ctx context.Context, targetRelPath string) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("后台重载异常", "path", targetRelPath, "panic", r)
+		}
+	}()
+
+	if a.State.IsExiting() || ctx.Err() != nil || a.Cfg.GetActivePath() != targetRelPath {
+		return
 	}
+	if !a.KernelDeployer.IsKernelRunning() {
+		slog.Debug("内核未就绪，跳过后台重载", "path", targetRelPath)
+		return
+	}
+
+	if !a.State.TryBeginAction(state.ActionReload) {
+		slog.Debug("系统繁忙，跳过后台重载", "path", targetRelPath)
+		return
+	}
+
+	a.Presenter.ForcePushUIState()
+	defer func() {
+		a.State.EndAction()
+		a.Presenter.ForcePushUIState()
+	}()
+
+	if a.State.IsExiting() || ctx.Err() != nil || a.Cfg.GetActivePath() != targetRelPath {
+		return
+	}
+	if !a.KernelDeployer.IsKernelRunning() {
+		slog.Debug("内核未就绪，跳过后台重载", "path", targetRelPath)
+		return
+	}
+
+	if err := a.KernelDeployer.ReloadConfig(ctx); err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return
+		}
+		slog.Error("后台重载失败", "path", targetRelPath, "err", err)
+		return
+	}
+
+	a.ProxyGuard.Sync()
+	a.ForceSyncAPI()
+	a.WebUIService.ReloadIfActive()
 }

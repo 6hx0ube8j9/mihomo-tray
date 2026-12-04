@@ -50,7 +50,7 @@ func (g *ProxyGuard) SetProxy(enable bool) error {
 		return nil
 	}
 
-	if g.st.GetPhase() != domain.PhaseRunning {
+	if g.st.GetPhase() != state.PhaseRunning {
 		return errKernelNotReady
 	}
 
@@ -84,7 +84,7 @@ func (g *ProxyGuard) Sync() {
 	cfg := g.cfg.GetConfig()
 	portStr, hasPort := cfg.EffectiveSystemProxyPortStr()
 
-	if !cfg.General.SystemProxy || g.st.GetPhase() != domain.PhaseRunning {
+	if !cfg.General.SystemProxy || g.st.GetPhase() != state.PhaseRunning {
 		g.cleanupRegistryProxyLocked(portStr)
 		g.mu.Unlock()
 		return
@@ -120,7 +120,7 @@ func (g *ProxyGuard) SafeShutdownCleanup() {
 }
 
 func (g *ProxyGuard) HandleStatusChange(ctx context.Context, _ sys.ProxyStatus) {
-	if g.st.IsExiting() || g.st.GetPhase() != domain.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
+	if g.st.IsExiting() || g.st.GetPhase() != state.PhaseRunning || !g.cfg.GetConfig().General.SystemProxy {
 		return
 	}
 	if !g.reconciling.CompareAndSwap(false, true) {
@@ -145,7 +145,7 @@ func (g *ProxyGuard) reconcileExternalChange(ctx context.Context) {
 	var stateChanged bool
 
 	g.mu.Lock()
-	if !g.st.IsExiting() && g.st.GetPhase() == domain.PhaseRunning {
+	if !g.st.IsExiting() && g.st.GetPhase() == state.PhaseRunning {
 		cfg := g.cfg.GetConfig()
 		if cfg.General.SystemProxy {
 			portStr, hasPort := cfg.EffectiveSystemProxyPortStr()

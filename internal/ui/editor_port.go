@@ -9,7 +9,6 @@ import (
 
 func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaultSocks, defaultHttp int) (int, int, int, bool) {
 	var finalMixed, finalSocks, finalHttp int
-
 	var mixedEdit, socksEdit, httpEdit *walk.NumberEdit
 
 	portLabel := func(name string) Label {
@@ -26,7 +25,7 @@ func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaul
 		}
 	}
 
-	accepted := e.RunModalEditor(origin, "editor_port", EditorConfig{
+	accepted := e.runModalEditor(origin, "editor_port", editorConfig{
 		Title: "更改代理端口",
 		Width: 260,
 		Widgets: []Widget{
@@ -61,7 +60,7 @@ func (e *Engine) ShowPortEditor(origin domain.ActionOrigin, defaultMixed, defaul
 
 			if conflictEdit != nil {
 				conflictEdit.SetFocus()
-				RunErrorDialog(dlg, "端口设置", "代理端口不能重复（0 表示禁用）")
+				runErrorDialog(dlg, "端口设置", "代理端口不能重复（0 表示禁用）")
 				return false
 			}
 

@@ -11,14 +11,6 @@ import (
 	"github.com/tailscale/win"
 )
 
-var (
-	kfOnce       sync.Once
-	kfCallback   uintptr
-	kfStackMu    sync.Mutex
-	kfStack      []*keyFlowContext
-	activeHookId uintptr
-)
-
 type keyFlowContext struct {
 	dlg        *walk.Dialog
 	acceptHWND win.HWND
@@ -26,6 +18,90 @@ type keyFlowContext struct {
 	inputHWNDs []win.HWND
 	inputs     []walk.Widget
 	isTextEdit []bool
+}
+
+var (
+	kfOnce       sync.Once
+	kfCallback   uintptr
+	kfStackMu    sync.Mutex
+	kfStack      []*keyFlowContext
+	activeHookID uintptr
+)
+
+func setupDialogKeyFlow(dlg *walk.Dialog, acceptPB, cancelPB *walk.PushButton) func() {
+	ensureKeyFlowCallback()
+	normalizeWindowHierarchy(dlg)
+
+	inputs := collectInputs(dlg)
+	var inputHWNDs []win.HWND
+	var isTextEdit []bool
+
+	for _, in := range inputs {
+		inputHWNDs = append(inputHWNDs, in.Handle())
+		_, ok := in.(*walk.TextEdit)
+		isTextEdit = append(isTextEdit, ok)
+
+		if ok {
+			hwnd := in.Handle()
+			style := win.GetWindowLong(hwnd, win.GWL_STYLE)
+			if style&esWantReturn == 0 {
+				win.SetWindowLong(hwnd, win.GWL_STYLE, style|esWantReturn)
+				win.SetWindowPos(hwnd, 0, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOZORDER|win.SWP_FRAMECHANGED)
+			}
+		}
+	}
+
+	dlg.Starting().Attach(func() {
+		walk.App().Synchronize(func() {
+			focusFirstInput(inputs)
+		})
+	})
+
+	var cancelHWND win.HWND
+	if cancelPB != nil {
+		cancelHWND = cancelPB.Handle()
+	}
+
+	ctx := &keyFlowContext{
+		dlg:        dlg,
+		acceptHWND: acceptPB.Handle(),
+		cancelHWND: cancelHWND,
+		inputHWNDs: inputHWNDs,
+		inputs:     inputs,
+		isTextEdit: isTextEdit,
+	}
+
+	runtime.LockOSThread()
+
+	kfStackMu.Lock()
+	if len(kfStack) == 0 {
+		tid := win.GetCurrentThreadId()
+		hHook, _, err := procSetWindowsHookExW.Call(uintptr(whGetMessage), kfCallback, 0, uintptr(tid))
+		if hHook == 0 {
+			slog.Debug("安装窗口按键监听钩子失败", "tid", tid, "err", err)
+		} else {
+			activeHookID = hHook
+		}
+	}
+	kfStack = append(kfStack, ctx)
+	kfStackMu.Unlock()
+
+	return func() {
+		kfStackMu.Lock()
+		for i := len(kfStack) - 1; i >= 0; i-- {
+			if kfStack[i] == ctx {
+				kfStack = append(kfStack[:i], kfStack[i+1:]...)
+				break
+			}
+		}
+		if len(kfStack) == 0 && activeHookID != 0 {
+			procUnhookWindowsHookEx.Call(activeHookID)
+			activeHookID = 0
+		}
+		kfStackMu.Unlock()
+
+		runtime.UnlockOSThread()
+	}
 }
 
 func ensureKeyFlowCallback() {
@@ -161,82 +237,6 @@ func focusFirstInput(inputs []walk.Widget) {
 			}
 			return
 		}
-	}
-}
-
-func SetupDialogKeyFlow(dlg *walk.Dialog, acceptPB, cancelPB *walk.PushButton) func() {
-	ensureKeyFlowCallback()
-	normalizeWindowHierarchy(dlg)
-
-	inputs := collectInputs(dlg)
-	var inputHWNDs []win.HWND
-	var isTextEdit []bool
-
-	for _, in := range inputs {
-		inputHWNDs = append(inputHWNDs, in.Handle())
-		_, ok := in.(*walk.TextEdit)
-		isTextEdit = append(isTextEdit, ok)
-
-		if ok {
-			hwnd := in.Handle()
-			style := win.GetWindowLong(hwnd, win.GWL_STYLE)
-			if style&esWantReturn == 0 {
-				win.SetWindowLong(hwnd, win.GWL_STYLE, style|esWantReturn)
-				win.SetWindowPos(hwnd, 0, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOZORDER|win.SWP_FRAMECHANGED)
-			}
-		}
-	}
-
-	dlg.Starting().Attach(func() {
-		walk.App().Synchronize(func() {
-			focusFirstInput(inputs)
-		})
-	})
-
-	var cancelHWND win.HWND
-	if cancelPB != nil {
-		cancelHWND = cancelPB.Handle()
-	}
-
-	ctx := &keyFlowContext{
-		dlg:        dlg,
-		acceptHWND: acceptPB.Handle(),
-		cancelHWND: cancelHWND,
-		inputHWNDs: inputHWNDs,
-		inputs:     inputs,
-		isTextEdit: isTextEdit,
-	}
-
-	runtime.LockOSThread()
-
-	kfStackMu.Lock()
-	if len(kfStack) == 0 {
-		tid := win.GetCurrentThreadId()
-		hHook, _, err := procSetWindowsHookExW.Call(uintptr(whGetMessage), kfCallback, 0, uintptr(tid))
-		if hHook == 0 {
-			slog.Debug("安装窗口按键监听钩子失败", "tid", tid, "err", err)
-		} else {
-			activeHookId = hHook
-		}
-	}
-	kfStack = append(kfStack, ctx)
-	kfStackMu.Unlock()
-
-	return func() {
-		kfStackMu.Lock()
-		for i := len(kfStack) - 1; i >= 0; i-- {
-			if kfStack[i] == ctx {
-				kfStack = append(kfStack[:i], kfStack[i+1:]...)
-				break
-			}
-		}
-		if len(kfStack) == 0 && activeHookId != 0 {
-			procUnhookWindowsHookEx.Call(activeHookId)
-			activeHookId = 0
-		}
-		kfStackMu.Unlock()
-
-		runtime.UnlockOSThread()
 	}
 }
 

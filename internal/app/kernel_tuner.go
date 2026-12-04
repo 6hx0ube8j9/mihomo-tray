@@ -53,7 +53,7 @@ func (t *KernelTuner) execAPI(ctx context.Context, call func(context.Context) er
 }
 
 func (t *KernelTuner) syncAPI(ctx context.Context, allowSoftTimeout bool, call func(context.Context) error, commit func()) error {
-	if t.st.GetPhase() != domain.PhaseRunning {
+	if t.st.GetPhase() != state.PhaseRunning {
 		return errKernelNotReady
 	}
 
@@ -75,7 +75,7 @@ func (t *KernelTuner) syncAPI(ctx context.Context, allowSoftTimeout bool, call f
 }
 
 func (t *KernelTuner) ValidateEnableTun() error {
-	if t.st.GetPhase() != domain.PhaseRunning {
+	if t.st.GetPhase() != state.PhaseRunning {
 		return errKernelNotReady
 	}
 	targetDev := t.st.GetEffectiveTunDevice()
@@ -94,7 +94,7 @@ func (t *KernelTuner) ToggleTun(ctx context.Context, enable bool) error {
 		if err := t.ValidateEnableTun(); err != nil {
 			return err
 		}
-	} else if t.st.GetPhase() != domain.PhaseRunning {
+	} else if t.st.GetPhase() != state.PhaseRunning {
 		return errKernelNotReady
 	}
 
@@ -168,7 +168,7 @@ func (t *KernelTuner) ApplyPortConfig(ctx context.Context, mixed, socks, httpPor
 		})
 	}
 
-	if t.st.GetPhase() != domain.PhaseRunning {
+	if t.st.GetPhase() != state.PhaseRunning {
 		commit()
 		return true, nil
 	}

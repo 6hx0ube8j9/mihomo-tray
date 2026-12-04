@@ -37,34 +37,6 @@ type profileInfoEditorForm struct {
 	autoUpdateCB *walk.CheckBox
 }
 
-func validateLocalPath(raw string) (string, string) {
-	resolved := fsutil.ResolvePath(raw, "")
-	if resolved == "" {
-		return "", "请选择本地配置文件"
-	}
-	switch strings.ToLower(filepath.Ext(resolved)) {
-	case ".url", ".lnk", ".website":
-		return "", "不支持导入快捷方式文件"
-	}
-	fi, err := os.Stat(resolved)
-	if err != nil || fi.IsDir() {
-		return "", "文件路径无效或文件不存在"
-	}
-	return resolved, ""
-}
-
-func stripIntervalUnit(raw string) string {
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "天"))
-}
-
-func parseIntervalText(raw string, fallback int) int {
-	v, err := strconv.Atoi(stripIntervalUnit(raw))
-	if err != nil || v < 1 {
-		v = fallback
-	}
-	return domain.NormalizeUpdateInterval(v)
-}
-
 func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domain.ProfileInfo) (domain.ProfileInfo, bool) {
 	title := "添加配置文件"
 	if current.IsEdit {
@@ -77,7 +49,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 		isRemote = true
 	}
 
-    autoUpdate, displayInterval := domain.NormalizeAutoUpdate(isRemote && current.AutoUpdate, current.Interval)
+	autoUpdate, displayInterval := domain.NormalizeAutoUpdate(isRemote && current.AutoUpdate, current.Interval)
 
 	form := &profileInfoEditorForm{
 		title:           title,
@@ -90,7 +62,7 @@ func (e *Engine) ShowProfileInfoEditor(origin domain.ActionOrigin, current domai
 		result:          current,
 	}
 
-	accepted := e.RunModalEditor(origin, "editor_profile_info", EditorConfig{
+	accepted := e.runModalEditor(origin, "editor_profile_info", editorConfig{
 		Title:         title,
 		Width:         420,
 		AcceptBtnText: "确定",
@@ -331,13 +303,13 @@ func (f *profileInfoEditorForm) pasteURL() {
 }
 
 func (f *profileInfoEditorForm) browseLocalFile() {
-	selectedPath, ok := RunOpenYAMLFileDialog(f.activeDlg)
+	selectedPath, ok := runOpenYAMLFileDialog(f.activeDlg)
 	if !ok || selectedPath == "" {
 		return
 	}
 	resolved, errMsg := validateLocalPath(selectedPath)
 	if errMsg != "" {
-		RunErrorDialog(f.activeDlg, f.title, errMsg)
+		runErrorDialog(f.activeDlg, f.title, errMsg)
 		return
 	}
 	f.setValidatedLocalPath(resolved)
@@ -349,7 +321,7 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 			resolved, errMsg := validateLocalPath(f.sourceEdit.Text())
 			if errMsg != "" {
 				f.sourceEdit.SetFocus()
-				RunErrorDialog(dlg, f.title, errMsg)
+				runErrorDialog(dlg, f.title, errMsg)
 				return false
 			}
 			f.setValidatedLocalPath(resolved)
@@ -360,7 +332,7 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	inputName := strings.TrimSpace(f.nameEdit.Text())
 	if inputName == "" {
 		f.nameEdit.SetFocus()
-		RunErrorDialog(dlg, f.title, "显示名称不能为空")
+		runErrorDialog(dlg, f.title, "显示名称不能为空")
 		return false
 	}
 
@@ -371,7 +343,7 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 		inputURL := strings.TrimSpace(f.sourceEdit.Text())
 		if !netutil.IsValidHTTPURL(inputURL) {
 			f.sourceEdit.SetFocus()
-			RunErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
+			runErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
 			return false
 		}
 		f.result.URL = inputURL
@@ -385,4 +357,32 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	f.result.AutoUpdate = false
 	f.result.Interval = 0
 	return true
+}
+
+func validateLocalPath(raw string) (string, string) {
+	resolved := fsutil.ResolvePath(raw, "")
+	if resolved == "" {
+		return "", "请选择本地配置文件"
+	}
+	switch strings.ToLower(filepath.Ext(resolved)) {
+	case ".url", ".lnk", ".website":
+		return "", "不支持导入快捷方式文件"
+	}
+	fi, err := os.Stat(resolved)
+	if err != nil || fi.IsDir() {
+		return "", "文件路径无效或文件不存在"
+	}
+	return resolved, ""
+}
+
+func stripIntervalUnit(raw string) string {
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "天"))
+}
+
+func parseIntervalText(raw string, fallback int) int {
+	v, err := strconv.Atoi(stripIntervalUnit(raw))
+	if err != nil || v < 1 {
+		v = fallback
+	}
+	return domain.NormalizeUpdateInterval(v)
 }

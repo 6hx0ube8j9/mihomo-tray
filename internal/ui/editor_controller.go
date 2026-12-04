@@ -26,41 +26,6 @@ var webOpenModeOptions = []webOpenModeOption{
 	{Value: domain.WebOpenModeWebView, Label: "内置窗口 (WebView)"},
 }
 
-func webOpenModeLabels() []string {
-	labels := make([]string, len(webOpenModeOptions))
-	for i, opt := range webOpenModeOptions {
-		labels[i] = opt.Label
-	}
-	return labels
-}
-
-func findWebOpenModeIndex(mode string) int {
-	normalized := domain.NormalizeWebOpenMode(mode)
-	for i, opt := range webOpenModeOptions {
-		if opt.Value == normalized {
-			return i
-		}
-	}
-	return 0
-}
-
-func smallActionBtn(text string, onClick func()) PushButton {
-	return PushButton{
-		Text:      text,
-		MinSize:   Size{Width: 48},
-		MaxSize:   Size{Width: 48},
-		OnClicked: onClick,
-	}
-}
-
-func copyLineEditBtn(edit **walk.LineEdit) PushButton {
-	return smallActionBtn("复制", func() {
-		if *edit != nil {
-			_ = sys.WriteToClipboard((*edit).Text())
-		}
-	})
-}
-
 type controllerEditorForm struct {
 	baseDir        string
 	current        domain.ControllerSettings
@@ -87,7 +52,7 @@ func (e *Engine) ShowControllerEditor(origin domain.ActionOrigin, current domain
 		isInitializing: true,
 	}
 
-	accepted := e.RunModalEditor(origin, "editor_controller", EditorConfig{
+	accepted := e.runModalEditor(origin, "editor_controller", editorConfig{
 		Title:         "Web 面板设置",
 		Width:         440,
 		AcceptBtnText: "确定",
@@ -223,7 +188,7 @@ func (f *controllerEditorForm) focusIfCheckedEmpty(check *walk.CheckBox, edit *w
 }
 
 func (f *controllerEditorForm) browseBrowserExe() {
-	selectedPath, ok := RunOpenBrowserExeDialog(f.activeDlg, f.pathEdit.Text(), f.baseDir)
+	selectedPath, ok := runOpenBrowserExeDialog(f.activeDlg, f.pathEdit.Text(), f.baseDir)
 	if !ok || selectedPath == "" {
 		return
 	}
@@ -263,7 +228,7 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 		if target != nil {
 			target.SetFocus()
 		}
-		RunErrorDialog(dlg, "Web 面板设置", msg)
+		runErrorDialog(dlg, "Web 面板设置", msg)
 		return false
 	}
 
@@ -286,7 +251,7 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 			return fail(f.pathEdit, "浏览器路径无效或文件不存在")
 		}
 		if mode == domain.WebOpenModeApp && !browser.IsChromium(cPath, f.baseDir) {
-			if !RunConfirmDialog(dlg, "Web 面板设置", "应用模式仅支持 Chromium 内核浏览器，是否继续？") {
+			if !runConfirmDialog(dlg, "Web 面板设置", "应用模式仅支持 Chromium 内核浏览器，是否继续？") {
 				f.pathEdit.SetFocus()
 				return false
 			}
@@ -303,4 +268,39 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 		CustomBrowserPath:    cPath,
 	}
 	return true
+}
+
+func webOpenModeLabels() []string {
+	labels := make([]string, len(webOpenModeOptions))
+	for i, opt := range webOpenModeOptions {
+		labels[i] = opt.Label
+	}
+	return labels
+}
+
+func findWebOpenModeIndex(mode string) int {
+	normalized := domain.NormalizeWebOpenMode(mode)
+	for i, opt := range webOpenModeOptions {
+		if opt.Value == normalized {
+			return i
+		}
+	}
+	return 0
+}
+
+func smallActionBtn(text string, onClick func()) PushButton {
+	return PushButton{
+		Text:      text,
+		MinSize:   Size{Width: 48},
+		MaxSize:   Size{Width: 48},
+		OnClicked: onClick,
+	}
+}
+
+func copyLineEditBtn(edit **walk.LineEdit) PushButton {
+	return smallActionBtn("复制", func() {
+		if *edit != nil {
+			_ = sys.WriteToClipboard((*edit).Text())
+		}
+	})
 }

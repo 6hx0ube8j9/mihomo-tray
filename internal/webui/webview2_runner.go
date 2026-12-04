@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	appIconResourceID  = 1
-	webviewInitTimeout = 12 * time.Second
+	appIconResourceID   = 1
+	webViewCacheDirName = "webview2"
+	webviewInitTimeout  = 12 * time.Second
 )
 
 var (
@@ -31,101 +32,6 @@ var (
 	wv2Broken       atomic.Bool
 	wv2CacheCleaned atomic.Bool
 )
-
-func isCorruptCacheError(err error) bool {
-	code, ok := webview2.HRESULTCode(err)
-	if !ok {
-		return false
-	}
-	switch code {
-	case 0x8007139F, // ERROR_INVALID_STATE
-		0x80070570, // ERROR_FILE_CORRUPT
-		0x80070017: // ERROR_CRC
-		return true
-	default:
-		return false
-	}
-}
-
-func cleanCorruptWebViewCache(userDataDir string, initErr error) {
-	if !isCorruptCacheError(initErr) {
-		return
-	}
-	if !wv2CacheCleaned.CompareAndSwap(false, true) {
-		return
-	}
-
-	cleanDir := filepath.Clean(userDataDir)
-	if cleanDir == "" || cleanDir == "." || filepath.Dir(cleanDir) == cleanDir || filepath.Base(cleanDir) != domain.WebViewCacheDirName {
-		return
-	}
-
-	slog.Warn("清理损坏的 WebView2 缓存", "path", cleanDir)
-	_ = os.RemoveAll(cleanDir)
-}
-
-func isWebView2Available() bool {
-	wv2CheckOnce.Do(func() {
-		v, err := webviewloader.GetInstalledVersion()
-		wv2Available = (err == nil && v != "")
-	})
-	return wv2Available
-}
-
-type webviewAdapter struct {
-	w         webview2.WebView
-	hwnd      uintptr
-	destroyed atomic.Bool
-}
-
-func (a *webviewAdapter) Destroy() {
-	if !a.destroyed.CompareAndSwap(false, true) {
-		return
-	}
-	if a.hwnd != 0 && sys.IsWindowHung(a.hwnd) {
-		slog.Warn("WebView2 窗口无响应", "hwnd", a.hwnd)
-		sys.HideWindow(a.hwnd)
-	}
-	if a.w != nil {
-		a.w.Destroy()
-	}
-}
-
-func (a *webviewAdapter) SetDarkMode(isDark bool) {
-	if !a.destroyed.Load() && a.w != nil {
-		a.w.SetDarkMode(isDark)
-	}
-}
-
-func (a *webviewAdapter) Reload() error {
-	if a.destroyed.Load() || a.w == nil {
-		return nil
-	}
-	if a.hwnd != 0 && sys.IsWindowHung(a.hwnd) {
-		return fmt.Errorf("WebView2 窗口无响应 (hwnd=%d)", a.hwnd)
-	}
-	a.w.Dispatch(func() {
-		if !a.destroyed.Load() && a.w != nil {
-			a.w.Eval("window.location.reload()")
-		}
-	})
-	return nil
-}
-
-func (m *Manager) cleanupWebView2() {
-	m.wvMu.Lock()
-	wv := m.wv
-	m.wv = nil
-	m.wvMu.Unlock()
-
-	if wv == nil {
-		return
-	}
-	if adapter, ok := wv.(*webviewAdapter); ok && adapter.hwnd != 0 {
-		m.hwnd.CompareAndSwap(adapter.hwnd, 0)
-	}
-	wv.Destroy()
-}
 
 func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchGen uint64) error {
 	if m.isLaunchStale(launchGen) {
@@ -138,7 +44,7 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchG
 		return ErrWebView2Unavailable
 	}
 
-	userDataDir := filepath.Join(cacheRoot, domain.WebViewCacheDirName)
+	userDataDir := filepath.Join(cacheRoot, webViewCacheDirName)
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {
 		return fmt.Errorf("创建 WebView2 缓存目录失败: %w", err)
 	}
@@ -277,5 +183,100 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchG
 		}
 
 		return fmt.Errorf("WebView2 启动超时 (%s)", webviewInitTimeout)
+	}
+}
+
+func (m *Manager) cleanupWebView2() {
+	m.wvMu.Lock()
+	wv := m.wv
+	m.wv = nil
+	m.wvMu.Unlock()
+
+	if wv == nil {
+		return
+	}
+	if adapter, ok := wv.(*webviewAdapter); ok && adapter.hwnd != 0 {
+		m.hwnd.CompareAndSwap(adapter.hwnd, 0)
+	}
+	wv.Destroy()
+}
+
+type webviewAdapter struct {
+	w         webview2.WebView
+	hwnd      uintptr
+	destroyed atomic.Bool
+}
+
+func (a *webviewAdapter) Destroy() {
+	if !a.destroyed.CompareAndSwap(false, true) {
+		return
+	}
+	if a.hwnd != 0 && sys.IsWindowHung(a.hwnd) {
+		slog.Warn("WebView2 窗口无响应", "hwnd", a.hwnd)
+		sys.HideWindow(a.hwnd)
+	}
+	if a.w != nil {
+		a.w.Destroy()
+	}
+}
+
+func (a *webviewAdapter) SetDarkMode(isDark bool) {
+	if !a.destroyed.Load() && a.w != nil {
+		a.w.SetDarkMode(isDark)
+	}
+}
+
+func (a *webviewAdapter) Reload() error {
+	if a.destroyed.Load() || a.w == nil {
+		return nil
+	}
+	if a.hwnd != 0 && sys.IsWindowHung(a.hwnd) {
+		return fmt.Errorf("WebView2 窗口无响应 (hwnd=%d)", a.hwnd)
+	}
+	a.w.Dispatch(func() {
+		if !a.destroyed.Load() && a.w != nil {
+			a.w.Eval("window.location.reload()")
+		}
+	})
+	return nil
+}
+
+func isWebView2Available() bool {
+	wv2CheckOnce.Do(func() {
+		v, err := webviewloader.GetInstalledVersion()
+		wv2Available = (err == nil && v != "")
+	})
+	return wv2Available
+}
+
+func cleanCorruptWebViewCache(userDataDir string, initErr error) {
+	if !isCorruptCacheError(initErr) {
+		return
+	}
+	if !wv2CacheCleaned.CompareAndSwap(false, true) {
+		return
+	}
+
+	cleanDir := filepath.Clean(userDataDir)
+	if cleanDir == "" || cleanDir == "." || filepath.Dir(cleanDir) == cleanDir || filepath.Base(cleanDir) != webViewCacheDirName {
+		return
+	}
+
+	slog.Warn("清理损坏的 WebView2 缓存", "path", cleanDir)
+	_ = os.RemoveAll(cleanDir)
+}
+
+func isCorruptCacheError(err error) bool {
+	code, ok := webview2.HRESULTCode(err)
+	if !ok {
+		return false
+	}
+	switch code {
+	case 0x8007139F, // ERROR_INVALID_STATE
+		0x80070570, // ERROR_FILE_CORRUPT
+		0x80070017: // ERROR_CRC
+		return true
+	default:
+		return false
 	}
 }

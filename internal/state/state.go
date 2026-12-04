@@ -30,6 +30,14 @@ const (
 	ActionSyncAPI
 )
 
+type AppPhase int32
+
+const (
+	PhaseInitializing AppPhase = iota
+	PhaseRunning
+	PhaseExiting
+)
+
 func (a KernelAction) String() string {
 	switch a {
 	case ActionSwitchProfile:
@@ -72,7 +80,7 @@ func NewRuntimeState() *RuntimeState {
 	rs := &RuntimeState{
 		profileSyncStatus: make(map[string]ProfileSyncStatus),
 	}
-	rs.phase.Store(int32(domain.PhaseInitializing))
+	rs.phase.Store(int32(PhaseInitializing))
 	rs.systemTheme.Store(domain.ThemeLight)
 	return rs
 }
@@ -214,14 +222,14 @@ func (r *RuntimeState) SnapshotProfileSyncStatuses() map[string]ProfileSyncStatu
 
 // ---------------- 生命周期与阶段控制 ----------------
 
-func (r *RuntimeState) GetPhase() domain.AppPhase {
-	return domain.AppPhase(r.phase.Load())
+func (r *RuntimeState) GetPhase() AppPhase {
+	return AppPhase(r.phase.Load())
 }
 
-func (r *RuntimeState) SetPhase(p domain.AppPhase) {
+func (r *RuntimeState) SetPhase(p AppPhase) {
 	for {
 		curr := r.phase.Load()
-		if domain.AppPhase(curr) == domain.PhaseExiting {
+		if AppPhase(curr) == PhaseExiting {
 			return
 		}
 		if r.phase.CompareAndSwap(curr, int32(p)) {
@@ -231,11 +239,11 @@ func (r *RuntimeState) SetPhase(p domain.AppPhase) {
 }
 
 func (r *RuntimeState) ForceExitPhase() {
-	r.phase.Store(int32(domain.PhaseExiting))
+	r.phase.Store(int32(PhaseExiting))
 }
 
 func (r *RuntimeState) IsExiting() bool {
-	return r.GetPhase() == domain.PhaseExiting
+	return r.GetPhase() == PhaseExiting
 }
 
 // ---------------- TUN 物理状态与精确生命周期 ----------------

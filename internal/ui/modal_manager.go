@@ -6,18 +6,18 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-type ModalManager struct {
+type modalManager struct {
 	mu     sync.Mutex
 	active map[string]uintptr
 }
 
-func NewModalManager() *ModalManager {
-	return &ModalManager{
+func newModalManager() *modalManager {
+	return &modalManager{
 		active: make(map[string]uintptr),
 	}
 }
 
-func (m *ModalManager) TryAcquire(key string) bool {
+func (m *modalManager) tryAcquire(key string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -32,7 +32,7 @@ func (m *ModalManager) TryAcquire(key string) bool {
 	return true
 }
 
-func (m *ModalManager) RegisterHWND(key string, hwnd uintptr) {
+func (m *modalManager) registerHWND(key string, hwnd uintptr) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -41,7 +41,7 @@ func (m *ModalManager) RegisterHWND(key string, hwnd uintptr) {
 	}
 }
 
-func (m *ModalManager) Release(key string) {
+func (m *modalManager) release(key string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

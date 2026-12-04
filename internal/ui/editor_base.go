@@ -9,7 +9,7 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-type EditorConfig struct {
+type editorConfig struct {
 	Title         string
 	Width         int
 	MinHeight     int
@@ -20,7 +20,7 @@ type EditorConfig struct {
 	OnReady       func(dlg *walk.Dialog)
 }
 
-func RunEditor(owner walk.Form, cfg EditorConfig) bool {
+func runEditor(owner walk.Form, cfg editorConfig) bool {
 	if cfg.AcceptBtnText == "" {
 		cfg.AcceptBtnText = "保存"
 	}
@@ -83,13 +83,13 @@ func RunEditor(owner walk.Form, cfg EditorConfig) bool {
 	}
 
 	var dlgIcon *walk.Icon
-	if icon, iconErr := walk.NewIconFromResourceId(1); iconErr == nil {
+	if icon, iconErr := walk.NewIconFromResourceId(resIDAppIcon); iconErr == nil {
 		dlgIcon = icon
 		_ = dlg.SetIcon(icon)
 	}
 
 	dlg.SetSuspended(true)
-	cleanupKeyFlow := SetupDialogKeyFlow(dlg, acceptPB, cancelPB)
+	cleanupKeyFlow := setupDialogKeyFlow(dlg, acceptPB, cancelPB)
 	defer func() {
 		cleanupKeyFlow()
 		dlg.Dispose()
