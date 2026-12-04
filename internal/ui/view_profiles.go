@@ -43,26 +43,20 @@ func newProfileView(e *Engine) *profileView {
 }
 
 func (v *profileView) declarative() []Widget {
-	portFont := Font{Family: "Tahoma", PointSize: 10}
 	sendWithSelected := func(action string) {
-		if v.tableView == nil {
-			return
-		}
-		idx := v.tableView.CurrentIndex()
-		if idx >= 0 && idx < len(v.model.items) {
-			v.engine.sendDashboardCommand(action, v.model.items[idx].Path)
+		if _, item, ok := v.selectedProfile(); ok {
+			v.engine.sendDashboardCommand(action, item.Path)
 		}
 	}
 
 	triggerSwitchOrReload := func() {
-		if v.tableView == nil || v.isBusy {
+		if v.isBusy {
 			return
 		}
-		idx := v.tableView.CurrentIndex()
-		if idx < 0 || idx >= len(v.model.items) {
+		_, item, ok := v.selectedProfile()
+		if !ok {
 			return
 		}
-		item := v.model.items[idx]
 		if item.IsActive {
 			v.engine.sendDashboardCommand(domain.ActionReloadConfig, "")
 			return
@@ -78,24 +72,7 @@ func (v *profileView) declarative() []Widget {
 				PushButton{Text: "更改代理端口", OnClicked: func() { v.engine.sendDashboardCommand(domain.ActionRequestEditPort, "") }},
 				PushButton{Text: "Web 面板设置", OnClicked: func() { v.engine.sendDashboardCommand(domain.ActionRequestEditController, "") }},
 				HSpacer{},
-				Composite{
-					Layout: HBox{MarginsZero: true, Spacing: 4},
-					Children: []Widget{
-						Label{
-							Text: "Mixed\nSocks\nHTTP(S)",
-							Font: portFont,
-						},
-						Label{
-							Text: "›\n›\n›",
-							Font: portFont,
-						},
-						Label{
-							AssignTo: &v.portsValueLabel,
-							MinSize:  Size{Width: 38},
-							Font:     portFont,
-						},
-					},
-				},
+				v.portsWidget(),
 			},
 		},
 		Composite{
@@ -167,6 +144,34 @@ func (v *profileView) refreshData(state domain.UIState) {
 	v.updateActionState()
 }
 
+func (v *profileView) portsWidget() Widget {
+	portFont := Font{Family: "Tahoma", PointSize: 10}
+	return Composite{
+		Layout: HBox{MarginsZero: true, Spacing: 4},
+		Children: []Widget{
+			Label{Text: "Mixed\nSocks\nHTTP(S)", Font: portFont},
+			Label{Text: "›\n›\n›", Font: portFont},
+			Label{
+				AssignTo: &v.portsValueLabel,
+				Text:     "0\n0\n0",
+				MinSize:  Size{Width: 46},
+				Font:     portFont,
+			},
+		},
+	}
+}
+
+func (v *profileView) selectedProfile() (int, domain.UIProfileItem, bool) {
+	if v.tableView == nil {
+		return -1, domain.UIProfileItem{}, false
+	}
+	idx := v.tableView.CurrentIndex()
+	if idx < 0 || idx >= len(v.model.items) {
+		return -1, domain.UIProfileItem{}, false
+	}
+	return idx, v.model.items[idx], true
+}
+
 func (v *profileView) updatePortsLabel(state domain.UIState) {
 	if v.portsValueLabel == nil {
 		return
@@ -202,8 +207,8 @@ func (v *profileView) fastUpdateTable(items []domain.UIProfileItem) {
 
 func (v *profileView) fullRebuildTable(items []domain.UIProfileItem) {
 	var selectedPath string
-	if idx := v.tableView.CurrentIndex(); idx >= 0 && idx < len(v.model.items) {
-		selectedPath = v.model.items[idx].Path
+	if _, item, ok := v.selectedProfile(); ok {
+		selectedPath = item.Path
 	}
 
 	v.tableView.SetSuspended(true)
@@ -245,14 +250,13 @@ func (v *profileView) updateActionState() {
 	if v.tableView == nil || v.actionSwitch == nil {
 		return
 	}
-	idx := v.tableView.CurrentIndex()
-	hasSelection := idx >= 0 && idx < len(v.model.items)
+
+	idx, item, hasSelection := v.selectedProfile()
 
 	switchText := "切换配置"
 	var canSwitch, canEditInfo, canUpdate, canDelete, canMoveUp, canMoveDown bool
 
 	if hasSelection {
-		item := v.model.items[idx]
 		if item.IsActive {
 			switchText = "重新加载"
 		}
