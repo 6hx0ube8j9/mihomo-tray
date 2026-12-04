@@ -91,7 +91,7 @@ func (v *profileView) declarative() []Widget {
 						},
 						Label{
 							AssignTo: &v.portsValueLabel,
-							MinSize:  Size{Width: 36},
+							MinSize:  Size{Width: 38},
 							Font:     portFont,
 						},
 					},
