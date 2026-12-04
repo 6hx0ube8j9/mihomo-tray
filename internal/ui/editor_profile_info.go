@@ -126,7 +126,7 @@ func (f *profileInfoEditorForm) widgets() []Widget {
 					Text: "显示名称",
 				},
 				Composite{
-					Layout: HBox{Margins: labelGap, Spacing: 30},
+					Layout: HBox{Margins: labelGap, Spacing: 32},
 					Children: []Widget{
 						LineEdit{
 							AssignTo: &f.nameEdit,
@@ -343,7 +343,7 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 		inputURL := strings.TrimSpace(f.sourceEdit.Text())
 		if !netutil.IsValidHTTPURL(inputURL) {
 			f.sourceEdit.SetFocus()
-			runErrorDialog(dlg, f.title, "请输入有效的 HTTP/HTTPS 订阅链接")
+			runErrorDialog(dlg, f.title, "请输入有效的订阅链接")
 			return false
 		}
 		f.result.URL = inputURL
@@ -366,11 +366,11 @@ func validateLocalPath(raw string) (string, string) {
 	}
 	switch strings.ToLower(filepath.Ext(resolved)) {
 	case ".url", ".lnk", ".website":
-		return "", "不支持导入快捷方式文件"
+		return "", "不支持该文件格式导入"
 	}
 	fi, err := os.Stat(resolved)
 	if err != nil || fi.IsDir() {
-		return "", "文件路径无效或文件不存在"
+		return "", "文件路径无效或不存在"
 	}
 	return resolved, ""
 }
