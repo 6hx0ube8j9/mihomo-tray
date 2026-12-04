@@ -82,12 +82,12 @@ func (v *profileView) declarative() []Widget {
 					Children: []Widget{
 						Label{
 							Text: "Mixed\nSocks\nHTTP(S)",
-							Font: Font{Family: "Lucida Sans Unicode", PointSize: 11},
+							Font: Font{Family: "Lucida Sans Unicode", PointSize: 10},
 						},
 						Label{
 							AssignTo: &v.portsValueLabel,
 							Text:     "0\n0\n0",
-							Font:     Font{Family: "Lucida Sans Unicode", PointSize: 11},
+							Font:     Font{Family: "Lucida Sans Unicode", PointSize: 10},
 						},
 					},
 				},
