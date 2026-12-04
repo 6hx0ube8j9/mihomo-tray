@@ -97,7 +97,7 @@ func (t *tray) updateState(state domain.UIState) {
 	safelySetEnabled(t.actRunAdmin, !state.AutoStart && canTogglePrivilege)
 
 	for mode, act := range t.webModeActions {
-		safelySetChecked(act, state.WebOpenMode == mode)
+		safelySetChecked(t.webModeActions[opt.Value], state.WebOpenMode == opt.Value)
 	}
 
 	safelySetChecked(t.actRemoteWebUI, state.RemoteWebUI)
