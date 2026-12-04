@@ -85,6 +85,10 @@ func (v *profileView) declarative() []Widget {
 							Font: Font{Family: "Tahoma", PointSize: 10},
 						},
 						Label{
+							Text: ":\n:\n:",
+							Font: Font{Family: "Tahoma", PointSize: 10},
+						},					
+						Label{
 							AssignTo: &v.portsValueLabel,
 							Text:     "0\n0\n0",
 							Font:     Font{Family: "Tahoma", PointSize: 10},
