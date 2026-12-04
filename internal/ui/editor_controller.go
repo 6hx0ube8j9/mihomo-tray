@@ -245,10 +245,10 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 
 	if isCustom {
 		if cPath == "" {
-			return fail(f.pathEdit, "请输入自定义浏览器路径")
+			return fail(f.pathEdit, "请输入自定义浏览器地址")
 		}
 		if !browser.IsExecutable(cPath, f.baseDir) {
-			return fail(f.pathEdit, "浏览器路径无效或文件不存在")
+			return fail(f.pathEdit, "浏览器地址无效或无法执行")
 		}
 		if mode == domain.WebOpenModeApp && !browser.IsChromium(cPath, f.baseDir) {
 			if !runConfirmDialog(dlg, "Web 面板设置", "应用模式仅支持 Chromium 内核浏览器，是否继续？") {
