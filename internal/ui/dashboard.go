@@ -90,7 +90,5 @@ func (d *dashboard) createWindow() {
 	})
 	sys.CenterWindow(uintptr(d.window.Handle()))
 
-	if len(d.lastState.ProfileItems) > 0 || d.lastState.MixedPort != 0 {
-		d.profileView.refreshData(d.lastState)
-	}
+	d.profileView.refreshData(d.lastState)
 }
