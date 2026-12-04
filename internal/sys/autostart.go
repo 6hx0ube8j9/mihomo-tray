@@ -4,46 +4,46 @@ package sys
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"unicode/utf16"
-	"unicode/utf8"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
-const cpOEMCP = 1
+const (
+	hrFileNotFound = 0x80070002
+	hrPathNotFound = 0x80070003
 
-var procMultiByteToWideChar = modKernel32.NewProc("MultiByteToWideChar")
+	taskCreateOrUpdate        = 6
+	taskLogonInteractiveToken = 3
+)
 
-func getSchtasksPath() string {
-	sysRoot := os.Getenv("SystemRoot")
-	if sysRoot == "" {
-		sysRoot = `C:\Windows`
+var (
+	clsidTaskScheduler = windows.GUID{
+		Data1: 0x0F87369F,
+		Data2: 0xA4E5,
+		Data3: 0x4CFC,
+		Data4: [8]byte{0xBD, 0x3E, 0x73, 0xE6, 0x15, 0x45, 0x72, 0xDD},
 	}
-	return filepath.Join(sysRoot, "System32", "schtasks.exe")
-}
-
-func newSchtasksCmd(args ...string) *exec.Cmd {
-	cmd := exec.Command(getSchtasksPath(), args...)
-	cmd.SysProcAttr = &windows.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: windows.CREATE_NO_WINDOW,
+	iidITaskService = windows.GUID{
+		Data1: 0x2FABA4C7,
+		Data2: 0x4DA9,
+		Data3: 0x4013,
+		Data4: [8]byte{0x96, 0x97, 0x20, 0xCC, 0x3F, 0xD4, 0x0F, 0x85},
 	}
-	return cmd
-}
+)
 
 func ToggleAutoStart(appName, exePath, baseDir string, enable bool) error {
 	if key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE); err == nil {
 		_ = key.DeleteValue(appName)
 		_ = key.Close()
 	}
+
+	taskName := normalizeTaskName(appName)
 
 	if enable {
 		absExe, err := filepath.Abs(exePath)
@@ -56,89 +56,143 @@ func ToggleAutoStart(appName, exePath, baseDir string, enable bool) error {
 		}
 
 		xmlContent := generateTaskXML(absExe, "--autostart", absBase)
-		tempXML, err := writeTempTaskXML(appName, xmlContent)
-		if err != nil {
-			return fmt.Errorf("写入计划任务临时文件失败: %w", err)
-		}
-		defer os.Remove(tempXML)
-
-        cmd := newSchtasksCmd("/Create", "/TN", appName, "/XML", tempXML, "/F")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			if msg := strings.TrimSpace(decodeConsole(out)); msg != "" {
-				return fmt.Errorf("导入开机自启任务失败: %s: %w", msg, err)
+		return withTaskFolder(func(folder *comObject) error {
+			res, err := folder.callMethod(
+				"RegisterTask",
+				taskName,
+				xmlContent,
+				int32(taskCreateOrUpdate),
+				nil,
+				nil,
+				int32(taskLogonInteractiveToken),
+				nil,
+			)
+			res.clear()
+			if err != nil {
+				return fmt.Errorf("导入开机自启任务失败: %w", err)
 			}
-			return fmt.Errorf("导入开机自启任务失败: %w", err)
+			return nil
+		})
+	}
+
+	return withTaskFolder(func(folder *comObject) error {
+		res, err := folder.callMethod("DeleteTask", taskName, int32(0))
+		res.clear()
+		if err != nil {
+			if isTaskNotFoundError(err) {
+				return nil
+			}
+			return fmt.Errorf("删除开机自启任务失败: %w", err)
 		}
 		return nil
-	}
-
-    cmd := newSchtasksCmd("/Delete", "/TN", appName, "/F")
-	if out, err := cmd.CombinedOutput(); err != nil && CheckAutoStartStatus(appName) {
-		if msg := strings.TrimSpace(decodeConsole(out)); msg != "" {
-			return fmt.Errorf("删除开机自启任务失败: %s: %w", msg, err)
-		}
-		return fmt.Errorf("删除开机自启任务失败: %w", err)
-	}
-	return nil
+	})
 }
 
 func CheckAutoStartStatus(appName string) bool {
-	return newSchtasksCmd("/Query", "/TN", appName).Run() == nil
+	var exists bool
+	_ = withTaskFolder(func(folder *comObject) error {
+		res, err := folder.callMethod("GetTask", normalizeTaskName(appName))
+		res.clear()
+		exists = err == nil
+		return nil
+	})
+	return exists
 }
 
 func QueryAutoStartTask(appName string) (exePath string, exists bool) {
-	out, err := newSchtasksCmd("/Query", "/TN", appName, "/XML").Output()
-	if err != nil {
-		return "", false
-	}
+	_ = withTaskFolder(func(folder *comObject) error {
+		taskRes, err := folder.callMethod("GetTask", normalizeTaskName(appName))
+		if err != nil {
+			return err
+		}
+		defer taskRes.clear()
 
-	content := decodeConsole(out)
-	const (
-		startTag = "<Command>"
-		endTag   = "</Command>"
-	)
+		task := taskRes.dispatch()
+		if task == nil {
+			return nil
+		}
+		exists = true
 
-	startIdx := strings.Index(content, startTag)
-	endIdx := strings.Index(content, endTag)
-	if startIdx == -1 || endIdx == -1 || startIdx >= endIdx {
-		return "", true
-	}
+		xmlRes, err := task.getProperty("Xml")
+		if err != nil {
+			return err
+		}
+		defer xmlRes.clear()
 
-	rawCommand := strings.TrimSpace(content[startIdx+len(startTag) : endIdx])
-	registeredPath := strings.Trim(html.UnescapeString(rawCommand), `"`)
-	if registeredPath == "" {
-		return "", true
-	}
-	return filepath.Clean(registeredPath), true
+		exePath = parseTaskCommand(xmlRes.bstr())
+		return nil
+	})
+	return exePath, exists
 }
 
 func RunScheduledTask(taskName string) error {
-	return newSchtasksCmd("/Run", "/TN", taskName).Run()
+	return withTaskFolder(func(folder *comObject) error {
+		taskRes, err := folder.callMethod("GetTask", normalizeTaskName(taskName))
+		if err != nil {
+			return fmt.Errorf("查找计划任务失败: %w", err)
+		}
+		defer taskRes.clear()
+
+		task := taskRes.dispatch()
+		if task == nil {
+			return errors.New("计划任务对象无效")
+		}
+
+		runRes, err := task.callMethod("Run", nil)
+		runRes.clear()
+		if err != nil {
+			return fmt.Errorf("启动计划任务失败: %w", err)
+		}
+		return nil
+	})
 }
 
-func decodeConsole(b []byte) string {
-	if len(b) == 0 {
-		return ""
-	}
-	if len(b) >= 2 && b[0] == 0xFF && b[1] == 0xFE {
-		u16 := make([]uint16, (len(b)-2)/2)
-		for i := range u16 {
-			u16[i] = uint16(b[2+i*2]) | uint16(b[2+i*2+1])<<8
+func withTaskFolder(fn func(folder *comObject) error) error {
+	return withCOM(coinitMultithreaded, func() error {
+		service, err := createCOMObject(&clsidTaskScheduler, &iidITaskService)
+		if err != nil {
+			return fmt.Errorf("create task service: %w", err)
 		}
-		return string(utf16.Decode(u16))
-	}
-	if utf8.Valid(b) {
-		return string(b)
-	}
+		defer service.release()
 
-	n, _, _ := procMultiByteToWideChar.Call(cpOEMCP, 0, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), 0, 0)
-	if n == 0 {
-		return string(b)
-	}
+		connRes, err := service.callMethod("Connect", nil, nil, nil, nil)
+		connRes.clear()
+		if err != nil {
+			return fmt.Errorf("connect task service: %w", err)
+		}
 
-	buf := make([]uint16, n)
-	_, _, _ = procMultiByteToWideChar.Call(cpOEMCP, 0, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), uintptr(unsafe.Pointer(&buf[0])), n)
-	return windows.UTF16ToString(buf)
+		folderRes, err := service.callMethod("GetFolder", `\`)
+		if err != nil {
+			return fmt.Errorf("get root task folder: %w", err)
+		}
+		defer folderRes.clear()
+
+		folder := folderRes.dispatch()
+		if folder == nil {
+			return errors.New("root task folder is nil")
+		}
+
+		return fn(folder)
+	})
+}
+
+func isTaskNotFoundError(err error) bool {
+	var ce *comError
+	if !errors.As(err, &ce) {
+		return false
+	}
+	return ce.hr == hrFileNotFound || ce.hr == hrPathNotFound
+}
+
+func normalizeTaskName(name string) string {
+	return strings.TrimLeft(strings.TrimSpace(name), `\`)
+}
+
+func formatTaskCommand(exePath string) string {
+	if strings.Contains(exePath, " ") {
+		return `"` + exePath + `"`
+	}
+	return exePath
 }
 
 func generateTaskXML(exePath, args, baseDir string) string {
@@ -173,7 +227,7 @@ func generateTaskXML(exePath, args, baseDir string) string {
       <WorkingDirectory>%s</WorkingDirectory>
     </Exec>
   </Actions>
-</Task>`, escapeXML(exePath), escapeXML(args), escapeXML(baseDir))
+</Task>`, escapeXML(formatTaskCommand(exePath)), escapeXML(args), escapeXML(baseDir))
 }
 
 func escapeXML(s string) string {
@@ -182,30 +236,25 @@ func escapeXML(s string) string {
 	return buf.String()
 }
 
-func writeTempTaskXML(appName, content string) (string, error) {
-	f, err := os.CreateTemp("", appName+"-*.xml")
-	if err != nil {
-		return "", err
+func parseTaskCommand(taskXML string) string {
+	const (
+		startTag = "<Command>"
+		endTag   = "</Command>"
+	)
+	startIdx := strings.Index(taskXML, startTag)
+	if startIdx == -1 {
+		return ""
 	}
-	path := f.Name()
+	rest := taskXML[startIdx+len(startTag):]
+	endIdx := strings.Index(rest, endTag)
+	if endIdx == -1 {
+		return ""
+	}
 
-	runes := utf16.Encode([]rune(content))
-	b := make([]byte, 2+len(runes)*2)
-	b[0] = 0xFF
-	b[1] = 0xFE
-	for i, r := range runes {
-		b[2+i*2] = byte(r)
-		b[2+i*2+1] = byte(r >> 8)
+	raw := strings.TrimSpace(rest[:endIdx])
+	path := strings.Trim(html.UnescapeString(raw), `"`)
+	if path == "" {
+		return ""
 	}
-
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return "", err
-	}
-	return path, nil
+	return filepath.Clean(path)
 }
