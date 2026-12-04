@@ -86,15 +86,15 @@ func (v *profileView) declarative() []Widget {
 							Font: portFont,
 						},
 						Label{
-							Text: ":\n:\n:",
+							Text: "›\n›\n›",
 							Font: portFont,
 						},
+						Label{
+							AssignTo: &v.portsValueLabel,
+							MinSize:  Size{Width: 32},
+							Font:     portFont,
+						},
 					},
-				},
-				Label{
-					AssignTo: &v.portsValueLabel,
-					MinSize:  Size{Width: 42},
-					Font:     portFont,
 				},
 			},
 		},
