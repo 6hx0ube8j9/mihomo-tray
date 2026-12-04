@@ -86,7 +86,7 @@ func (v *profileView) declarative() []Widget {
 						},
 						Label{
 							AssignTo: &v.portsValueLabel,
-							Text:     ":  0\n:  0\n:  0",
+							Text:     "0\n0\n0",
 							Font:     Font{Family: "Verdana", PointSize: 10},
 						},
 					},
@@ -166,7 +166,7 @@ func (v *profileView) updatePortsLabel(state domain.UIState) {
 	if v.portsValueLabel == nil {
 		return
 	}
-	newPortText := fmt.Sprintf(":  %d\n:  %d\n:  %d", state.MixedPort, state.SocksPort, state.HttpPort)
+	newPortText := fmt.Sprintf("%d\n%d\n%d", state.MixedPort, state.SocksPort, state.HttpPort)
 	if v.portsValueLabel.Text() != newPortText {
 		_ = v.portsValueLabel.SetText(newPortText)
 	}
