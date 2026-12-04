@@ -43,6 +43,7 @@ func newProfileView(e *Engine) *profileView {
 }
 
 func (v *profileView) declarative() []Widget {
+	portFont := Font{Family: "Tahoma", PointSize: 10}
 	sendWithSelected := func(action string) {
 		if v.tableView == nil {
 			return
@@ -82,18 +83,18 @@ func (v *profileView) declarative() []Widget {
 					Children: []Widget{
 						Label{
 							Text: "Mixed\nSocks\nHTTP(S)",
-							Font: Font{Family: "Arial", PointSize: 10},
+							Font: portFont,
 						},
 						Label{
 							Text: ":\n:\n:",
-							Font: Font{Family: "Arial", PointSize: 10},
-						},	
+							Font: portFont,
+						},
 					},
-				},	
+				},
 				Label{
 					AssignTo: &v.portsValueLabel,
-					Text:     "0\n0\n0",
-					Font:     Font{Family: "Arial", PointSize: 10},
+					MinSize:  Size{Width: 42},
+					Font:     portFont,
 				},
 			},
 		},
