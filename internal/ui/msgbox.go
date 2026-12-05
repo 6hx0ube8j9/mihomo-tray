@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"unsafe"
 
 	"github.com/tailscale/walk"
 	"github.com/tailscale/win"
@@ -12,16 +13,37 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-const dialogWindowClass = "#32770"
+const (
+	dialogWindowClass = "#32770"
+
+	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3) // (DPI_AWARENESS_CONTEXT)-4
+
+	mbTypeMask = 0x0000000F
+	mbIconMask = 0x000000F0
+
+	tdcbfOK     uint32 = 0x0001
+	tdcbfYes    uint32 = 0x0002
+	tdcbfNo     uint32 = 0x0004
+	tdcbfCancel uint32 = 0x0008
+
+	// MAKEINTRESOURCEW(-1..-3) zero-extended from uint16
+	tdWarningIcon     uintptr = 0xFFFF
+	tdErrorIcon       uintptr = 0xFFFE
+	tdInformationIcon uintptr = 0xFFFD
+)
 
 type cbtHookContext struct {
 	hHook       uintptr
 	targetHWND  win.HWND
+	topMost     bool
 	onActivated func(hwnd win.HWND)
 	centered    bool
 }
 
 var (
+	procSetThreadDpiAwarenessContext = syscall.NewLazyDLL("user32.dll").NewProc("SetThreadDpiAwarenessContext")
+	procTaskDialog                   = syscall.NewLazyDLL("comctl32.dll").NewProc("TaskDialog")
+
 	cbtHookMu      sync.Mutex
 	cbtHookMap     = make(map[uint32][]*cbtHookContext)
 	cbtOnce        sync.Once
@@ -31,6 +53,12 @@ var (
 func showNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxStyle, onActivated func(hwnd win.HWND)) int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+
+	if procSetThreadDpiAwarenessContext.Find() == nil {
+		if prevCtx, _, _ := procSetThreadDpiAwarenessContext.Call(dpiAwarenessContextPerMonitorAwareV2); prevCtx != 0 {
+			defer procSetThreadDpiAwarenessContext.Call(prevCtx)
+		}
+	}
 
 	tid := win.GetCurrentThreadId()
 
@@ -49,12 +77,14 @@ func showNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxS
 		}
 	}
 
-	if effectiveOwner == nil {
+	topMost := effectiveOwner == nil
+	if topMost {
 		style |= walk.MsgBoxStyle(mbSetForeground | mbTopMost)
 	}
 
 	ctx := &cbtHookContext{
 		targetHWND:  targetHWND,
+		topMost:     topMost,
 		onActivated: onActivated,
 	}
 
@@ -98,7 +128,80 @@ func showNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxS
 		win.MessageBeep(win.MB_ICONINFORMATION)
 	}
 
+	if res, ok := showTaskDialog(effectiveOwner, title, message, style); ok {
+		return res
+	}
+
+	ctx.centered = false
 	return walk.MsgBox(effectiveOwner, title, message, style)
+}
+
+func showTaskDialog(owner walk.Form, title, message string, style walk.MsgBoxStyle) (int, bool) {
+	if procTaskDialog.Find() != nil {
+		return 0, false
+	}
+
+	titlePtr, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return 0, false
+	}
+	msgPtr, err := syscall.UTF16PtrFromString(message)
+	if err != nil {
+		return 0, false
+	}
+
+	var ownerHWND win.HWND
+	if owner != nil {
+		ownerHWND = owner.Handle()
+	}
+
+	buttons := taskDialogButtons(style)
+	iconRes := taskDialogIcon(style)
+
+	var pressedBtn int32
+	hr, _, _ := procTaskDialog.Call(
+		uintptr(ownerHWND),
+		0,
+		uintptr(unsafe.Pointer(titlePtr)),
+		0,
+		uintptr(unsafe.Pointer(msgPtr)),
+		uintptr(buttons),
+		iconRes,
+		uintptr(unsafe.Pointer(&pressedBtn)),
+	)
+	runtime.KeepAlive(titlePtr)
+	runtime.KeepAlive(msgPtr)
+
+	if hr != 0 {
+		return 0, false
+	}
+	return int(pressedBtn), true
+}
+
+func taskDialogButtons(style walk.MsgBoxStyle) uint32 {
+	switch uint32(style) & mbTypeMask {
+	case uint32(walk.MsgBoxOKCancel):
+		return tdcbfOK | tdcbfCancel
+	case uint32(walk.MsgBoxYesNo):
+		return tdcbfYes | tdcbfNo
+	case uint32(walk.MsgBoxYesNoCancel):
+		return tdcbfYes | tdcbfNo | tdcbfCancel
+	default:
+		return tdcbfOK
+	}
+}
+
+func taskDialogIcon(style walk.MsgBoxStyle) uintptr {
+	switch uint32(style) & mbIconMask {
+	case uint32(walk.MsgBoxIconError):
+		return tdErrorIcon
+	case uint32(walk.MsgBoxIconWarning):
+		return tdWarningIcon
+	case uint32(walk.MsgBoxIconInformation), uint32(walk.MsgBoxIconQuestion):
+		return tdInformationIcon
+	default:
+		return 0
+	}
 }
 
 func runErrorDialog(owner walk.Form, title, message string) {
@@ -133,6 +236,10 @@ func cbtHookProc(nCode, wParam, lParam uintptr) uintptr {
 			sys.GetWindowClassName(uintptr(msgBoxHwnd)) == dialogWindowClass {
 			ctx.centered = true
 			sys.CenterWindowOnOwner(uintptr(msgBoxHwnd), uintptr(ctx.targetHWND))
+			if ctx.topMost {
+				win.SetWindowPos(msgBoxHwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+				sys.ActivateWindow(uintptr(msgBoxHwnd))
+			}
 
 			if ctx.onActivated != nil {
 				ctx.onActivated(msgBoxHwnd)
