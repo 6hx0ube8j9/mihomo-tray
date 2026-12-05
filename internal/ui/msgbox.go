@@ -12,10 +12,7 @@ import (
 	"mihomo-tray/internal/sys"
 )
 
-const (
-	dialogWindowClass                    = "#32770"
-	dpiAwarenessContextPerMonitorAwareV2 = ^uintptr(3) // (DPI_AWARENESS_CONTEXT)-4
-)
+const dialogWindowClass = "#32770"
 
 type cbtHookContext struct {
 	hHook       uintptr
@@ -25,8 +22,6 @@ type cbtHookContext struct {
 }
 
 var (
-	procSetThreadDpiAwarenessContext = syscall.NewLazyDLL("user32.dll").NewProc("SetThreadDpiAwarenessContext")
-
 	cbtHookMu      sync.Mutex
 	cbtHookMap     = make(map[uint32][]*cbtHookContext)
 	cbtOnce        sync.Once
@@ -36,12 +31,6 @@ var (
 func showNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxStyle, onActivated func(hwnd win.HWND)) int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-
-	if procSetThreadDpiAwarenessContext.Find() == nil {
-		if prevCtx, _, _ := procSetThreadDpiAwarenessContext.Call(dpiAwarenessContextPerMonitorAwareV2); prevCtx != 0 {
-			defer procSetThreadDpiAwarenessContext.Call(prevCtx)
-		}
-	}
 
 	tid := win.GetCurrentThreadId()
 
