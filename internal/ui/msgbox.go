@@ -83,7 +83,7 @@ func showNativeMsgBox(owner walk.Form, title, message string, style walk.MsgBoxS
 
 	hHook, _, err := procSetWindowsHookExW.Call(uintptr(whCBT), globalCallback, 0, uintptr(tid))
 	if hHook == 0 {
-		slog.Debug("安装弹窗居中钩子失败", "tid", tid, "err", err)
+		slog.Debug("弹窗居中失败", "tid", tid, "err", err)
 	}
 	ctx.hHook = hHook
 
