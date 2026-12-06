@@ -53,7 +53,13 @@ func buildLocalWebUIURL(host, port, secret, uiName string) string {
 		uiPath = fmt.Sprintf("/ui/%s/", strings.Trim(uiName, "/"))
 	}
 	query := buildQueryArgs(host, port, secret)
-	return fmt.Sprintf("http://%s%s?%s#/setup?%s", net.JoinHostPort(host, port), uiPath, query, query)
+
+	hashRoute := "#/"
+	if strings.Contains(strings.ToLower(uiName), "zashboard") {
+		hashRoute = "#/setup"
+	}
+
+	return fmt.Sprintf("http://%s%s?%s%s?%s", net.JoinHostPort(host, port), uiPath, query, hashRoute, query)
 }
 
 func buildRemoteWebUIURL(customURL, host, port, secret string) string {
@@ -79,7 +85,7 @@ func buildRemoteWebUIURL(customURL, host, port, secret string) string {
 		return cleanBase + "/#/setup?protocol=http&" + query
 	}
 
-    if strings.Contains(baseLower, "metacubexd") || strings.Contains(baseLower, "metacubex.github.io") {
+	if strings.Contains(baseLower, "metacubexd") || strings.Contains(baseLower, "metacubex.github.io") {
 		if strings.HasSuffix(baseLower, "metacubex.github.io") {
 			return cleanBase + "/metacubexd/#/?http=true&" + query
 		}
@@ -99,7 +105,7 @@ func buildRemoteWebUIURL(customURL, host, port, secret string) string {
 	case hasHash:
 		return rawURL + "?" + query
 	default:
-		return rawURL + "/#/setup?" + query
+		return rawURL + "/#/?" + query
 	}
 }
 
