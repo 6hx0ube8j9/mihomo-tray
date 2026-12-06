@@ -110,7 +110,7 @@ const (
 	DefaultExternalController = "127.0.0.1:9090"
 	DefaultSecretLength       = 20
 	DefaultExternalUI         = "ui"
-	DefaultExternalUIURL      = "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"
+	DefaultExternalUIURL      = "https://gh-proxy.com/https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"
 	DefaultExternalUIName     = "default"
 
 	// 托盘偏好默认值
