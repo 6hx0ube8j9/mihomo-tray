@@ -53,7 +53,7 @@ func buildLocalWebUIURL(host, port, secret, uiName string) string {
 		uiPath = fmt.Sprintf("/ui/%s/", strings.Trim(uiName, "/"))
 	}
 	query := buildQueryArgs(host, port, secret)
-	return fmt.Sprintf("http://%s%s?%s#/setup?%s", net.JoinHostPort(host, port), uiPath, query, query)
+	return fmt.Sprintf("http://%s%s#/?%s", net.JoinHostPort(host, port), uiPath, query)
 }
 
 func buildRemoteWebUIURL(customURL, host, port, secret string) string {
@@ -75,15 +75,15 @@ func buildRemoteWebUIURL(customURL, host, port, secret string) string {
 	}
 	baseLower := strings.ToLower(cleanBase)
 
-	if strings.Contains(baseLower, "board.zash.run.place") {
-		return cleanBase + "/#/setup?http=true&" + query
+	if strings.Contains(baseLower, "zashboard") {
+		return cleanBase + "/#/proxies?protocol=http&" + query
 	}
 
-	if strings.Contains(baseLower, "metacubexd") || strings.Contains(baseLower, "metacubex.github.io") {
+    if strings.Contains(baseLower, "metacubexd") || strings.Contains(baseLower, "metacubex.github.io") {
 		if strings.HasSuffix(baseLower, "metacubex.github.io") {
-			return cleanBase + "/metacubexd/#/setup?http=true&" + query
+			return cleanBase + "/metacubexd/#/?http=true&" + query
 		}
-		return cleanBase + "/#/setup?http=true&" + query
+		return cleanBase + "/#/?http=true&" + query
 	}
 
 	if strings.Contains(baseLower, "yacd") {
