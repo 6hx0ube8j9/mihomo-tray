@@ -76,7 +76,7 @@ func buildRemoteWebUIURL(customURL, host, port, secret string) string {
 	baseLower := strings.ToLower(cleanBase)
 
 	if strings.Contains(baseLower, "zashboard") {
-		return cleanBase + "/#/proxies?protocol=http&" + query
+		return cleanBase + "/#/setup?http=true&" + query
 	}
 
     if strings.Contains(baseLower, "metacubexd") || strings.Contains(baseLower, "metacubex.github.io") {
