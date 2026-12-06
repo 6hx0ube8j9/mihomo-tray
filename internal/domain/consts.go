@@ -118,7 +118,7 @@ const (
 	DefaultSystemProxy          = false
 	DefaultWebOpenMode          = WebOpenModeAuto
 	DefaultRemoteWebUI          = false
-	DefaultRemoteWebUIURL       = "https://board.zash.run.place"
+	DefaultRemoteWebUIURL       = "https://metacubex.github.io/metacubexd"
 	DefaultCustomBrowserEnabled = false
 
 	// 订阅与业务限制
@@ -131,8 +131,9 @@ const (
 
 // DefaultAllowOrigins 默认跨域白名单
 var DefaultAllowOrigins = []string{
-	"https://board.zash.run.place",
+	"https://legibet.github.io",
 	"https://metacubex.github.io",
+	"https://metacubexd.pages.dev",
 	"https://yacd.metacubex.one",
 	"https://d.metacubex.one",
 }
