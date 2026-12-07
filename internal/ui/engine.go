@@ -77,10 +77,10 @@ func (e *Engine) Run() error {
 				e.onShutdown()
 			}
 		},
-		onDisplayChange: func(resetCache bool) {
+		onDisplayChange: func() {
 			e.postUI(func() {
 				if e.tray != nil {
-					e.tray.refreshDPI(resetCache)
+					e.tray.refreshDPI()
 				}
 			})
 		},
@@ -165,10 +165,14 @@ func (e *Engine) ShowConfirm(origin domain.ActionOrigin, title, message string) 
 }
 
 func (e *Engine) ShowNotification(title, message string) {
-	if e.ctx.Err() != nil || e.tray == nil {
+	if e.ctx.Err() != nil {
 		return
 	}
-	e.tray.showNotification(title, message)
+	e.postUI(func() {
+		if e.tray != nil {
+			e.tray.showNotification(title, message)
+		}
+	})
 }
 
 func (e *Engine) runOnUI(fn func()) {
