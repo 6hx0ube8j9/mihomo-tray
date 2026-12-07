@@ -12,26 +12,27 @@ import (
 
 const (
 	taskbarCreatedMsgName = "TaskbarCreated"
-	dpiRefreshFastWait    = 300 * time.Millisecond
-	dpiRefreshSlowWait    = 1000 * time.Millisecond
-	taskbarRebuildWait    = 400 * time.Millisecond
+	dpiRefreshWait        = 500 * time.Millisecond
+	taskbarRebuildWait    = 500 * time.Millisecond
 )
 
 type systemEventCallbacks struct {
 	onShutdown       func()
-	onDisplayChange  func(resetCache bool)
+	onDisplayChange  func()
 	onTaskbarCreated func()
 }
 
 type systemEventWatcher struct {
-	cb       systemEventCallbacks
-	disposed atomic.Bool
+	hwnd        win.HWND
+	prevWndProc uintptr
+	cb          systemEventCallbacks
+	disposed    atomic.Bool
 
 	mu           sync.Mutex
-	fastTimer    *time.Timer
-	slowTimer    *time.Timer
+	displayTimer *time.Timer
+	displayGen   uint64
 	taskbarTimer *time.Timer
-	pendingReset bool
+	taskbarGen   uint64
 }
 
 func attachSystemEventWatcher(hwnd win.HWND, cb systemEventCallbacks) *systemEventWatcher {
@@ -39,11 +40,13 @@ func attachSystemEventWatcher(hwnd win.HWND, cb systemEventCallbacks) *systemEve
 		return nil
 	}
 
-	w := &systemEventWatcher{cb: cb}
+	w := &systemEventWatcher{
+		hwnd: hwnd,
+		cb:   cb,
+	}
 	taskbarCreatedMsg := registerWindowMessage(taskbarCreatedMsgName)
 	allowWindowMessage(uintptr(hwnd), taskbarCreatedMsg)
 
-	var prevWndProc uintptr
 	var shutdownOnce sync.Once
 
 	newWndProc := syscall.NewCallback(func(h win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
@@ -65,7 +68,7 @@ func attachSystemEventWatcher(hwnd win.HWND, cb systemEventCallbacks) *systemEve
 				return 0
 
 			case wmDPIChanged, win.WM_DISPLAYCHANGE, win.WM_SETTINGCHANGE:
-				w.scheduleDisplayRefresh(false)
+				w.scheduleDisplayRefresh()
 
 			default:
 				if taskbarCreatedMsg != 0 && msg == taskbarCreatedMsg {
@@ -74,17 +77,17 @@ func attachSystemEventWatcher(hwnd win.HWND, cb systemEventCallbacks) *systemEve
 			}
 		}
 
-		if prevWndProc != 0 {
-			return win.CallWindowProc(prevWndProc, h, msg, wParam, lParam)
+		if w.prevWndProc != 0 {
+			return win.CallWindowProc(w.prevWndProc, h, msg, wParam, lParam)
 		}
 		return win.DefWindowProc(h, msg, wParam, lParam)
 	})
 
-	prevWndProc = win.SetWindowLongPtr(hwnd, win.GWLP_WNDPROC, newWndProc)
+	w.prevWndProc = win.SetWindowLongPtr(hwnd, win.GWLP_WNDPROC, newWndProc)
 	return w
 }
 
-func (w *systemEventWatcher) scheduleDisplayRefresh(resetCache bool) {
+func (w *systemEventWatcher) scheduleDisplayRefresh() {
 	if w.disposed.Load() || w.cb.onDisplayChange == nil {
 		return
 	}
@@ -92,30 +95,22 @@ func (w *systemEventWatcher) scheduleDisplayRefresh(resetCache bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.disposed.Load() {
+	if w.disposed.Load() || w.taskbarTimer != nil {
 		return
 	}
-	if resetCache {
-		w.pendingReset = true
-	}
 
-	if w.fastTimer != nil {
-		w.fastTimer.Stop()
+	if w.displayTimer != nil {
+		w.displayTimer.Stop()
 	}
-	w.fastTimer = time.AfterFunc(dpiRefreshFastWait, func() {
-		w.fireDisplayRefresh(false)
-	})
-
-	if w.slowTimer != nil {
-		w.slowTimer.Stop()
-	}
-	w.slowTimer = time.AfterFunc(dpiRefreshSlowWait, func() {
-		w.fireDisplayRefresh(true)
+	w.displayGen++
+	gen := w.displayGen
+	w.displayTimer = time.AfterFunc(dpiRefreshWait, func() {
+		w.fireDisplayRefresh(gen)
 	})
 }
 
 func (w *systemEventWatcher) scheduleTaskbarRebuild() {
-	if w.disposed.Load() {
+	if w.disposed.Load() || w.cb.onTaskbarCreated == nil {
 		return
 	}
 
@@ -126,63 +121,48 @@ func (w *systemEventWatcher) scheduleTaskbarRebuild() {
 		return
 	}
 
-	if w.cb.onTaskbarCreated != nil {
-		if w.taskbarTimer != nil {
-			w.taskbarTimer.Stop()
-		}
-		w.taskbarTimer = time.AfterFunc(taskbarRebuildWait, w.fireTaskbarCreated)
+	if w.displayTimer != nil {
+		w.displayTimer.Stop()
+		w.displayTimer = nil
 	}
+	w.displayGen++
 
-	// Cancel the 300ms fast DPI pass so it does not run ahead of the 400ms rebuild,
-	// while keeping the 1000ms slow pass to verify final DPI or retry a failed rebuild.
-	if w.fastTimer != nil {
-		w.fastTimer.Stop()
-		w.fastTimer = nil
+	if w.taskbarTimer != nil {
+		w.taskbarTimer.Stop()
 	}
+	w.taskbarGen++
+	gen := w.taskbarGen
+	w.taskbarTimer = time.AfterFunc(taskbarRebuildWait, func() {
+		w.fireTaskbarCreated(gen)
+	})
+}
+
+func (w *systemEventWatcher) fireDisplayRefresh(gen uint64) {
+	w.mu.Lock()
+	if w.disposed.Load() || w.displayGen != gen {
+		w.mu.Unlock()
+		return
+	}
+	w.displayTimer = nil
+	w.mu.Unlock()
+
 	if w.cb.onDisplayChange != nil {
-		w.pendingReset = true
-		if w.slowTimer != nil {
-			w.slowTimer.Stop()
-		}
-		w.slowTimer = time.AfterFunc(dpiRefreshSlowWait, func() {
-			w.fireDisplayRefresh(true)
-		})
+		w.cb.onDisplayChange()
 	}
 }
 
-func (w *systemEventWatcher) fireTaskbarCreated() {
-	if w.disposed.Load() || w.cb.onTaskbarCreated == nil {
-		return
-	}
-
+func (w *systemEventWatcher) fireTaskbarCreated(gen uint64) {
 	w.mu.Lock()
-	if w.disposed.Load() {
+	if w.disposed.Load() || w.taskbarGen != gen {
 		w.mu.Unlock()
 		return
 	}
 	w.taskbarTimer = nil
 	w.mu.Unlock()
 
-	w.cb.onTaskbarCreated()
-}
-
-func (w *systemEventWatcher) fireDisplayRefresh(clearReset bool) {
-	if w.disposed.Load() || w.cb.onDisplayChange == nil {
-		return
+	if w.cb.onTaskbarCreated != nil {
+		w.cb.onTaskbarCreated()
 	}
-
-	w.mu.Lock()
-	if w.disposed.Load() {
-		w.mu.Unlock()
-		return
-	}
-	resetCache := w.pendingReset
-	if clearReset {
-		w.pendingReset = false
-	}
-	w.mu.Unlock()
-
-	w.cb.onDisplayChange(resetCache)
 }
 
 func (w *systemEventWatcher) dispose() {
@@ -190,20 +170,23 @@ func (w *systemEventWatcher) dispose() {
 		return
 	}
 
+	if w.hwnd != 0 && w.prevWndProc != 0 {
+		win.SetWindowLongPtr(w.hwnd, win.GWLP_WNDPROC, w.prevWndProc)
+		w.hwnd = 0
+	}
+
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.fastTimer != nil {
-		w.fastTimer.Stop()
-		w.fastTimer = nil
+	w.displayGen++
+	if w.displayTimer != nil {
+		w.displayTimer.Stop()
+		w.displayTimer = nil
 	}
-	if w.slowTimer != nil {
-		w.slowTimer.Stop()
-		w.slowTimer = nil
-	}
+
+	w.taskbarGen++
 	if w.taskbarTimer != nil {
 		w.taskbarTimer.Stop()
 		w.taskbarTimer = nil
 	}
-	w.pendingReset = false
 }
