@@ -11,14 +11,36 @@ import (
 
 const defaultWebUIHost = domain.LocalhostIP
 
-func buildFinalURL(cfg Config) (string, string) {
+type remoteURLStyle uint8
+
+const (
+	remoteStyleHashSetup remoteURLStyle = iota
+	remoteStyleQuery
+)
+
+type remotePanelRule struct {
+	pattern     string
+	exactSuffix bool
+	appendPath  string
+	style       remoteURLStyle
+}
+
+// 托管面板匹配规则（按顺序匹配，增删站点维护此处即可）
+var remotePanelRules = []remotePanelRule{
+	{pattern: "yacd", style: remoteStyleQuery},
+	{pattern: "metacubex.github.io", exactSuffix: true, appendPath: "/metacubexd", style: remoteStyleHashSetup},	
+	{pattern: "metacubexd", style: remoteStyleHashSetup},
+	{pattern: "zashboard", style: remoteStyleHashSetup},
+}
+
+func buildFinalURL(cfg Config, forceSetup bool) (string, string) {
 	host, port, appHostPort := parseAPIAddress(cfg.APIAddr)
 
 	var finalURL string
 	if cfg.RemoteWebUI {
-		finalURL = buildRemoteWebUIURL(cfg.RemoteWebUIURL, host, port, cfg.Secret)
+		finalURL = buildRemoteWebUIURL(cfg.RemoteWebUIURL, host, port, cfg.Secret, forceSetup)
 	} else {
-		finalURL = buildLocalWebUIURL(host, port, cfg.Secret, cfg.UIName)
+		finalURL = buildLocalWebUIURL(host, port, cfg.Secret, cfg.UIName, forceSetup)
 	}
 
 	return finalURL, appHostPort
@@ -47,59 +69,84 @@ func parseAPIAddress(apiAddr string) (host string, port string, appHostPort stri
 	return host, port, net.JoinHostPort(host, port)
 }
 
-func buildLocalWebUIURL(host, port, secret, uiName string) string {
+func buildLocalWebUIURL(host, port, secret, uiName string, forceSetup bool) string {
 	uiPath := "/ui/"
 	if uiName != "" {
 		uiPath = fmt.Sprintf("/ui/%s/", strings.Trim(uiName, "/"))
 	}
 	query := buildQueryArgs(host, port, secret)
-	return fmt.Sprintf("http://%s%s?%s#/setup?%s", net.JoinHostPort(host, port), uiPath, query, query)
+	hashRoute := "#/"
+	if forceSetup {
+		hashRoute = "#/setup"
+	}
+	return fmt.Sprintf("http://%s%s?%s%s?%s", net.JoinHostPort(host, port), uiPath, query, hashRoute, query)
 }
 
-func buildRemoteWebUIURL(customURL, host, port, secret string) string {
+func buildRemoteWebUIURL(customURL, host, port, secret string, forceSetup bool) string {
+	rawURL := normalizeRemoteRawURL(customURL)
+	query := buildQueryArgs(host, port, secret)
+
+	cleanBase := rawURL
+	if idx := strings.IndexAny(cleanBase, "?#"); idx != -1 {
+		cleanBase = strings.TrimRight(cleanBase[:idx], "/")
+	}
+
+	if resolvedBase, style, ok := matchRemotePanelRule(cleanBase); ok {
+		return formatRemoteURL(resolvedBase, style, query, forceSetup)
+	}
+
+	switch {
+	case strings.Contains(rawURL, "?"):
+		return rawURL + "&" + query
+	case strings.Contains(rawURL, "#"):
+		return rawURL + "?" + query
+	default:
+		return formatRemoteURL(cleanBase, remoteStyleHashSetup, query, forceSetup)
+	}
+}
+
+func normalizeRemoteRawURL(customURL string) string {
 	rawURL := strings.TrimSpace(customURL)
 	if rawURL == "" {
 		rawURL = strings.TrimSpace(domain.DefaultRemoteWebUIURL)
 	}
 
-	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+	lower := strings.ToLower(rawURL)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
 		rawURL = "https://" + rawURL
 	}
-	rawURL = strings.TrimRight(rawURL, "/?")
+	return strings.TrimRight(rawURL, "/?")
+}
 
-	query := buildQueryArgs(host, port, secret)
-
-	cleanBase := rawURL
-	if idx := strings.IndexAny(cleanBase, "?#"); idx != -1 {
-		cleanBase = cleanBase[:idx]
-	}
+func matchRemotePanelRule(cleanBase string) (resolvedBase string, style remoteURLStyle, matched bool) {
 	baseLower := strings.ToLower(cleanBase)
-
-	if strings.Contains(baseLower, "zashboard") {
-		return cleanBase + "/#/setup?http=true&" + query
-	}
-
-	if strings.Contains(baseLower, "metacubexd") || strings.Contains(baseLower, "metacubex.github.io") {
-		if strings.HasSuffix(baseLower, "metacubex.github.io") {
-			return cleanBase + "/metacubexd/#/setup?http=true&" + query
+	for _, rule := range remotePanelRules {
+		var hit bool
+		if rule.exactSuffix {
+			hit = strings.HasSuffix(baseLower, rule.pattern)
+		} else {
+			hit = strings.Contains(baseLower, rule.pattern)
 		}
-		return cleanBase + "/#/setup?http=true&" + query
+		if !hit {
+			continue
+		}
+		if rule.appendPath != "" {
+			return cleanBase + rule.appendPath, rule.style, true
+		}
+		return cleanBase, rule.style, true
 	}
+	return cleanBase, remoteStyleHashSetup, false
+}
 
-	if strings.Contains(baseLower, "yacd") {
+func formatRemoteURL(cleanBase string, style remoteURLStyle, query string, forceSetup bool) string {
+	switch style {
+	case remoteStyleQuery:
 		return cleanBase + "/?" + query
-	}
-
-	hasHash := strings.Contains(rawURL, "#")
-	hasQuery := strings.Contains(rawURL, "?")
-
-	switch {
-	case hasQuery:
-		return rawURL + "&" + query
-	case hasHash:
-		return rawURL + "?" + query
 	default:
-		return rawURL + "/#/setup?" + query
+		if forceSetup {
+			return cleanBase + "/#/setup?http=true&" + query
+		}
+		return cleanBase + "/#/?http=true&" + query
 	}
 }
 
