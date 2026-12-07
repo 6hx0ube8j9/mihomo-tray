@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -37,12 +38,12 @@ const (
 )
 
 var (
-	modUser32                         = syscall.NewLazyDLL("user32.dll")
-	procSetWindowsHookExW             = modUser32.NewProc("SetWindowsHookExW")
-	procUnhookWindowsHookEx           = modUser32.NewProc("UnhookWindowsHookEx")
-	procCallNextHookEx                = modUser32.NewProc("CallNextHookEx")
-	procRegisterWindowMessageW        = modUser32.NewProc("RegisterWindowMessageW")
-	procChangeWindowMessageFilterEx   = modUser32.NewProc("ChangeWindowMessageFilterEx")
+	modUser32                       = syscall.NewLazyDLL("user32.dll")
+	procSetWindowsHookExW           = modUser32.NewProc("SetWindowsHookExW")
+	procUnhookWindowsHookEx         = modUser32.NewProc("UnhookWindowsHookEx")
+	procCallNextHookEx              = modUser32.NewProc("CallNextHookEx")
+	procRegisterWindowMessageW      = modUser32.NewProc("RegisterWindowMessageW")
+	procChangeWindowMessageFilterEx = modUser32.NewProc("ChangeWindowMessageFilterEx")
 )
 
 func registerWindowMessage(name string) uint32 {
@@ -51,6 +52,7 @@ func registerWindowMessage(name string) uint32 {
 		return 0
 	}
 	ret, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(ptr)))
+	runtime.KeepAlive(ptr)
 	return uint32(ret)
 }
 
