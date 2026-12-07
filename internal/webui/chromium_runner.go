@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	browserDiskCacheBytes  = "33554432"
-	wndClassChromiumPrefix = "Chrome_WidgetWin"
-	chromiumInitTimeout    = 12 * time.Second
+	browserDiskCacheBytes    = "33554432"
+	wndClassChromiumPrefix   = "Chrome_WidgetWin"
+	chromiumInitTimeout      = 12 * time.Second
+	defaultChromiumPrefsJSON = `{"translate":{"enabled":false},"credentials_enable_service":false,"profile":{"password_manager_enabled":false},"autofill":{"profile_enabled":false,"credit_card_enabled":false}}`
 )
 
 var ghostCharReplacer = strings.NewReplacer(
@@ -177,6 +178,7 @@ func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDi
 	if err := os.MkdirAll(userDataDir, 0755); err != nil {
 		return fmt.Errorf("创建浏览器缓存目录失败: %w", err)
 	}
+	seedChromiumPreferences(userDataDir)
 
 	exeName := filepath.Base(browserPath)
 	args := buildBrowserArgs(cfg, userDataDir, finalURL, debugPort)
@@ -365,6 +367,24 @@ func (m *Manager) isChromiumProcessAlive(pid uint32, exeName, debugPort string) 
 	return exeName != "" && sys.IsPidRunning(pid, exeName)
 }
 
+func seedChromiumPreferences(userDataDir string) {
+	defaultDir := filepath.Join(userDataDir, "Default")
+	if err := os.MkdirAll(defaultDir, 0755); err != nil {
+		return
+	}
+
+	prefsPath := filepath.Join(defaultDir, "Preferences")
+	f, err := os.OpenFile(prefsPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return
+	}
+	_, writeErr := f.WriteString(defaultChromiumPrefsJSON)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(prefsPath)
+	}
+}
+
 func buildBrowserArgs(cfg Config, userDataDir, finalURL, debugPort string) []string {
 	winW, winH, winX, winY := calculateWindowBounds()
 
@@ -381,7 +401,6 @@ func buildBrowserArgs(cfg Config, userDataDir, finalURL, debugPort string) []str
 		"--disable-notifications",
 		"--disable-search-engine-choice-screen",
 		"--disk-cache-size=" + browserDiskCacheBytes,
-		"--disable-features=Translate,LanguageDetection,PasswordLeakDetection,AutofillAddressProfileSavePrompt,AutofillCreditCardSavePrompt,PasswordManager,PasswordManagerEnabled",
 	}
 
 	args = append(args, buildProxyArgs(cfg.ProxyPort)...)
