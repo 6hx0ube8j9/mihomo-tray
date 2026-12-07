@@ -12,8 +12,8 @@ import (
 
 const (
 	taskbarCreatedMsgName = "TaskbarCreated"
-	dpiRefreshWait        = 500 * time.Millisecond
-	taskbarRebuildWait    = 500 * time.Millisecond
+	dpiRefreshWait        = 800 * time.Millisecond
+	taskbarRebuildWait    = 1000 * time.Millisecond
 )
 
 type systemEventCallbacks struct {
