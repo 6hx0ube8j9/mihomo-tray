@@ -5,7 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/tailscale/walk"
 	"github.com/tailscale/win"
@@ -21,9 +20,8 @@ const (
 	resIDTrayError   = 5
 	resIDTrayStop    = 6
 
-	baseDPI          = 96
-	baseIconSize     = 16
-	dpiProbeInterval = 1500 * time.Millisecond
+	baseDPI      = 96
+	baseIconSize = 16
 
 	iconStateUnset domain.IconState = -1
 )
@@ -50,7 +48,6 @@ type trayIconController struct {
 	iconSetWarned  bool
 
 	engine     *Engine
-	stopCh     chan struct{}
 	isDisposed atomic.Bool
 }
 
@@ -64,17 +61,13 @@ func createNotifyIcon() (*walk.NotifyIcon, error) {
 }
 
 func newTrayIconController(e *Engine, ni *walk.NotifyIcon) *trayIconController {
-	c := &trayIconController{
+	return &trayIconController{
 		ni:          ni,
 		icons:       make(map[domain.IconState]*walk.Icon),
 		engine:      e,
-		stopCh:      make(chan struct{}),
 		lastState:   iconStateUnset,
 		currentSize: 0,
 	}
-
-	c.startDPIWatcher()
-	return c
 }
 
 func (c *trayIconController) setState(state domain.IconState) {
@@ -87,7 +80,7 @@ func (c *trayIconController) setState(state domain.IconState) {
 	})
 }
 
-func (c *trayIconController) refreshDPI() {
+func (c *trayIconController) refreshDPI(resetCache bool) {
 	if c.isDisposed.Load() {
 		return
 	}
@@ -96,6 +89,9 @@ func (c *trayIconController) refreshDPI() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
+		if resetCache {
+			c.cachedTrayHwnd = 0
+		}
 		if c.lastState != iconStateUnset {
 			c.setStateLocked(c.lastState)
 		}
@@ -106,7 +102,6 @@ func (c *trayIconController) dispose() {
 	if c.isDisposed.Swap(true) {
 		return
 	}
-	close(c.stopCh)
 
 	c.engine.runOnUI(func() {
 		c.mu.Lock()
@@ -249,34 +244,4 @@ func (c *trayIconController) getSystemMetricSizeLocked() int {
 	}
 
 	return walk.IntFrom96DPI(baseIconSize, int(dpi))
-}
-
-func (c *trayIconController) startDPIWatcher() {
-	go func() {
-		ticker := time.NewTicker(dpiProbeInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-c.engine.ctx.Done():
-				return
-			case <-c.stopCh:
-				return
-			case <-ticker.C:
-				if c.isDisposed.Load() {
-					return
-				}
-
-				c.mu.Lock()
-				lastState := c.lastState
-				currSize := c.currentSize
-				targetSize := c.getSystemMetricSizeLocked()
-				c.mu.Unlock()
-
-				if lastState != iconStateUnset && targetSize != currSize {
-					c.refreshDPI()
-				}
-			}
-		}
-	}()
 }
