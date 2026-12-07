@@ -53,6 +53,8 @@ type Manager struct {
 	debugPort       string
 	isolatedExeName string
 	activeSignature string
+	syncedLaunchKey string
+	setupGen        uint64
 	isolatedPID     atomic.Uint32
 	hwnd            atomic.Uintptr
 	cleanupGen      atomic.Uint64
@@ -81,20 +83,26 @@ func (m *Manager) Launch(cfg Config, onReady func()) error {
 	defer m.launchMu.Unlock()
 
 	launchGen := m.cleanupGen.Load()
-	finalURL, appHostPort := buildFinalURL(cfg)
 	mode := domain.NormalizeWebOpenMode(cfg.WebOpenMode)
 	customPath := strings.TrimSpace(cfg.CustomBrowserPath)
 
 	switch mode {
 	case domain.WebOpenModeBrowser:
-		return m.launchBrowserMode(cfg.BaseDir, cfg.CustomBrowserEnabled, customPath, finalURL, launchGen)
+		return m.launchBrowserMode(cfg, cfg.CustomBrowserEnabled, customPath, launchGen)
 	case domain.WebOpenModeWebView:
-		return m.launchWebViewMode(cfg, finalURL, launchGen)
+		return m.launchWebViewMode(cfg, launchGen)
 	case domain.WebOpenModeApp:
-		return m.launchAppMode(cfg, cfg.CustomBrowserEnabled, customPath, finalURL, appHostPort, launchGen)
+		return m.launchAppMode(cfg, cfg.CustomBrowserEnabled, customPath, launchGen)
 	default:
-		return m.launchAutoMode(cfg, finalURL, appHostPort, launchGen)
+		return m.launchAutoMode(cfg, launchGen)
 	}
+}
+
+func (m *Manager) InvalidateSetup() {
+	m.stateMu.Lock()
+	m.setupGen++
+	m.syncedLaunchKey = ""
+	m.stateMu.Unlock()
 }
 
 func (m *Manager) Reload() error {
@@ -139,6 +147,8 @@ func (m *Manager) ClearCache(baseDir string) error {
 	if m.IsActive() {
 		return ErrPanelBusy
 	}
+
+	m.InvalidateSetup()
 
 	m.cacheDirMu.Lock()
 	m.resolvedCacheDir = ""
@@ -187,7 +197,7 @@ func (m *Manager) ClearCache(baseDir string) error {
 	return nil
 }
 
-func (m *Manager) launchBrowserMode(baseDir string, customEnabled bool, customPath, finalURL string, launchGen uint64) error {
+func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath string, launchGen uint64) error {
 	if m.IsActive() {
 		m.cleanupSessions()
 	}
@@ -196,18 +206,24 @@ func (m *Manager) launchBrowserMode(baseDir string, customEnabled bool, customPa
 	}
 
 	if !customEnabled {
-		return m.openSystemBrowser(finalURL)
+		return m.launchSystemBrowser(cfg, domain.WebOpenModeBrowser+"|system")
 	}
 
-	resolvedPath := fsutil.ResolvePath(customPath, baseDir)
+	resolvedPath := fsutil.ResolvePath(customPath, cfg.BaseDir)
 	if !browser.IsExecutable(resolvedPath, "") {
 		return fmt.Errorf("%w: %s", ErrInvalidBrowserPath, customPath)
 	}
 
-	return m.openCustomBrowserTab(resolvedPath, finalURL)
+	carrier := domain.WebOpenModeBrowser + "|" + strings.ToLower(filepath.Clean(resolvedPath))
+	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
+	if err := m.openCustomBrowserTab(resolvedPath, finalURL); err != nil {
+		return err
+	}
+	m.commitLaunchSync(launchKey, setupGen)
+	return nil
 }
 
-func (m *Manager) launchWebViewMode(cfg Config, finalURL string, launchGen uint64) error {
+func (m *Manager) launchWebViewMode(cfg Config, launchGen uint64) error {
 	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
 	if err != nil {
 		return fmt.Errorf("WebView2 缓存目录不可写: %w", err)
@@ -218,10 +234,10 @@ func (m *Manager) launchWebViewMode(cfg Config, finalURL string, launchGen uint6
 		return nil
 	}
 
-	return m.startWebViewWindow(cfg, cacheRoot, finalURL, sig, launchGen)
+	return m.startWebViewWindow(cfg, cacheRoot, sig, sig, launchGen)
 }
 
-func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath, finalURL, appHostPort string, launchGen uint64) error {
+func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath string, launchGen uint64) error {
 	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
 	if err != nil {
 		return fmt.Errorf("App 模式缓存目录不可写: %w", err)
@@ -237,17 +253,17 @@ func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath, fina
 		return nil
 	}
 
-	return m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, finalURL, appHostPort, sig, launchGen)
+	return m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, sig, launchGen)
 }
 
-func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launchGen uint64) error {
+func (m *Manager) launchAutoMode(cfg Config, launchGen uint64) error {
 	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
 	if err != nil {
 		if m.isLaunchStale(launchGen) {
 			return nil
 		}
 		slog.Warn("缓存目录不可写，改用系统浏览器", "err", err)
-		return m.openSystemBrowser(finalURL)
+		return m.launchSystemBrowser(cfg, domain.WebOpenModeAuto+"|system")
 	}
 
 	const sig = domain.WebOpenModeAuto
@@ -255,7 +271,8 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 		return nil
 	}
 
-	if err := m.startWebViewWindow(cfg, cacheRoot, finalURL, sig, launchGen); err == nil {
+	wvCarrier := domain.WebOpenModeAuto + "|" + domain.WebOpenModeWebView
+	if err := m.startWebViewWindow(cfg, cacheRoot, sig, wvCarrier, launchGen); err == nil {
 		return nil
 	} else if !errors.Is(err, ErrWebView2Unavailable) {
 		slog.Warn("WebView2 启动失败，尝试降级", "err", err)
@@ -266,7 +283,8 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 	}
 
 	if browserPath, dirName := browser.DetectChromium(); browserPath != "" {
-		if err := m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, finalURL, appHostPort, sig, launchGen); err == nil {
+		appCarrier := domain.WebOpenModeAuto + "|" + buildAppSignature(browserPath, dirName)
+		if err := m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, appCarrier, launchGen); err == nil {
 			return nil
 		} else {
 			slog.Warn("App 模式启动失败，改用系统浏览器", "path", browserPath, "err", err)
@@ -277,13 +295,24 @@ func (m *Manager) launchAutoMode(cfg Config, finalURL, appHostPort string, launc
 		return nil
 	}
 
-	return m.openSystemBrowser(finalURL)
+	return m.launchSystemBrowser(cfg, domain.WebOpenModeAuto+"|system")
 }
 
-func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, finalURL, sig string, launchGen uint64) error {
+func (m *Manager) launchSystemBrowser(cfg Config, carrier string) error {
+	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
+	if err := m.openSystemBrowser(finalURL); err != nil {
+		return err
+	}
+	m.commitLaunchSync(launchKey, setupGen)
+	return nil
+}
+
+func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, sig, carrier string, launchGen uint64) error {
 	if m.isLaunchStale(launchGen) {
 		return nil
 	}
+
+	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
 	if err := m.launchWebView2(cfg, cacheRoot, finalURL, launchGen); err != nil {
 		m.cleanupWebView2()
 		if errors.Is(err, errLaunchAborted) {
@@ -299,14 +328,19 @@ func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, finalURL, sig string
 		return nil
 	}
 	m.activeSignature = sig
+	if m.setupGen == setupGen {
+		m.syncedLaunchKey = launchKey
+	}
 	m.stateMu.Unlock()
 	return nil
 }
 
-func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirName, finalURL, appHostPort, sig string, launchGen uint64) error {
+func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirName, sig, carrier string, launchGen uint64) error {
 	if m.isLaunchStale(launchGen) {
 		return nil
 	}
+
+	finalURL, appHostPort, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
 	if err := m.launchChromiumApp(cfg, cacheRoot, browserPath, dirName, finalURL, appHostPort, launchGen); err != nil {
 		m.cleanupChromium()
 		if errors.Is(err, errLaunchAborted) {
@@ -322,8 +356,31 @@ func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirNam
 		return nil
 	}
 	m.activeSignature = sig
+	if m.setupGen == setupGen {
+		m.syncedLaunchKey = launchKey
+	}
 	m.stateMu.Unlock()
 	return nil
+}
+
+func (m *Manager) prepareLaunchURL(cfg Config, carrier string) (finalURL, appHostPort, launchKey string, setupGen uint64) {
+	launchKey = buildLaunchSyncKey(carrier, cfg)
+
+	m.stateMu.Lock()
+	setupGen = m.setupGen
+	forceSetup := m.syncedLaunchKey == "" || m.syncedLaunchKey != launchKey
+	m.stateMu.Unlock()
+
+	finalURL, appHostPort = buildFinalURL(cfg, forceSetup)
+	return finalURL, appHostPort, launchKey, setupGen
+}
+
+func (m *Manager) commitLaunchSync(launchKey string, setupGen uint64) {
+	m.stateMu.Lock()
+	if m.setupGen == setupGen {
+		m.syncedLaunchKey = launchKey
+	}
+	m.stateMu.Unlock()
 }
 
 func (m *Manager) resolveCacheRoot(baseDir string) (string, error) {
@@ -449,6 +506,15 @@ func buildAppSignature(browserPath, dataDir string) string {
 	cleanPath := strings.ToLower(filepath.Clean(strings.TrimSpace(browserPath)))
 	cleanDir := strings.ToLower(strings.TrimSpace(dataDir))
 	return fmt.Sprintf("%s|%s|%s", domain.WebOpenModeApp, cleanPath, cleanDir)
+}
+
+func buildLaunchSyncKey(carrier string, cfg Config) string {
+	_, _, hostPort := parseAPIAddress(cfg.APIAddr)
+	panel := "local:" + strings.ToLower(strings.Trim(cfg.UIName, "/"))
+	if cfg.RemoteWebUI {
+		panel = "remote:" + strings.ToLower(normalizeRemoteRawURL(cfg.RemoteWebUIURL))
+	}
+	return carrier + "\x00" + panel + "\x00" + hostPort + "\x00" + cfg.Secret
 }
 
 func buildProxyArgs(proxyPort string) []string {
