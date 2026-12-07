@@ -2,8 +2,6 @@ package ui
 
 import (
 	"log/slog"
-	"sync"
-	"sync/atomic"
 	"syscall"
 
 	"github.com/tailscale/walk"
@@ -39,16 +37,12 @@ var (
 )
 
 type trayIconController struct {
-	mu             sync.Mutex
-	ni             *walk.NotifyIcon
-	currentSize    int
-	lastState      domain.IconState
-	icons          map[domain.IconState]*walk.Icon
-	cachedTrayHwnd win.HWND
-	iconSetWarned  bool
-
-	engine     *Engine
-	isDisposed atomic.Bool
+	ni            *walk.NotifyIcon
+	currentSize   int
+	lastState     domain.IconState
+	icons         map[domain.IconState]*walk.Icon
+	iconSetWarned bool
+	disposed      bool
 }
 
 func createNotifyIcon() (*walk.NotifyIcon, error) {
@@ -60,82 +54,21 @@ func createNotifyIcon() (*walk.NotifyIcon, error) {
 	return ni, nil
 }
 
-func newTrayIconController(e *Engine, ni *walk.NotifyIcon) *trayIconController {
+func newTrayIconController(ni *walk.NotifyIcon) *trayIconController {
 	return &trayIconController{
-		ni:          ni,
-		icons:       make(map[domain.IconState]*walk.Icon),
-		engine:      e,
-		lastState:   iconStateUnset,
-		currentSize: 0,
+		ni:        ni,
+		icons:     make(map[domain.IconState]*walk.Icon),
+		lastState: iconStateUnset,
 	}
 }
 
 func (c *trayIconController) setState(state domain.IconState) {
-	if c.isDisposed.Load() || state < 0 || int(state) >= len(trayIconResourceIDs) {
+	if c.disposed || c.ni == nil || state < 0 || int(state) >= len(trayIconResourceIDs) {
 		return
 	}
 
-	c.engine.runOnUI(func() {
-		c.setStateInternal(state)
-	})
-}
-
-func (c *trayIconController) refreshDPI(resetCache bool) {
-	if c.isDisposed.Load() {
-		return
-	}
-
-	c.engine.postUI(func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-
-		if resetCache {
-			c.cachedTrayHwnd = 0
-		}
-		if c.lastState != iconStateUnset {
-			c.setStateLocked(c.lastState)
-		}
-	})
-}
-
-func (c *trayIconController) dispose() {
-	if c.isDisposed.Swap(true) {
-		return
-	}
-
-	c.engine.runOnUI(func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-
-		for state, ico := range c.icons {
-			if ico != nil {
-				ico.Dispose()
-			}
-			delete(c.icons, state)
-		}
-
-		c.ni = nil
-	})
-}
-
-func (c *trayIconController) setStateInternal(state domain.IconState) {
-	if c.isDisposed.Load() {
-		return
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.setStateLocked(state)
-}
-
-func (c *trayIconController) setStateLocked(state domain.IconState) {
-	if c.isDisposed.Load() || c.ni == nil {
-		return
-	}
-
-	targetSize := c.getSystemMetricSizeLocked()
-	if state == c.lastState && targetSize == c.currentSize {
+	targetSize := getSystemMetricSize()
+	if state == c.lastState && targetSize == c.currentSize && c.ni.Visible() {
 		return
 	}
 
@@ -147,7 +80,7 @@ func (c *trayIconController) setStateLocked(state domain.IconState) {
 		c.icons = make(map[domain.IconState]*walk.Icon)
 	}
 
-	ico := c.getIconLocked(state, targetSize)
+	ico := c.getIcon(state, targetSize)
 	if ico == nil {
 		if sizeChanged {
 			c.icons = oldIcons
@@ -166,13 +99,6 @@ func (c *trayIconController) setStateLocked(state domain.IconState) {
 		}
 		return
 	}
-	c.iconSetWarned = false
-
-	if !c.ni.Visible() {
-		_ = c.ni.SetVisible(true)
-	}
-
-	c.lastState = state
 
 	if sizeChanged {
 		c.currentSize = targetSize
@@ -182,9 +108,44 @@ func (c *trayIconController) setStateLocked(state domain.IconState) {
 			}
 		}
 	}
+
+	if !c.ni.Visible() {
+		if err := c.ni.SetVisible(true); err != nil {
+			if !c.iconSetWarned {
+				slog.Warn("显示托盘图标失败", "err", err)
+				c.iconSetWarned = true
+			}
+			return
+		}
+	}
+
+	c.iconSetWarned = false
+	c.lastState = state
 }
 
-func (c *trayIconController) getIconLocked(state domain.IconState, targetSize int) *walk.Icon {
+func (c *trayIconController) refreshDPI() {
+	if c.disposed || c.lastState == iconStateUnset {
+		return
+	}
+	c.setState(c.lastState)
+}
+
+func (c *trayIconController) dispose() {
+	if c.disposed {
+		return
+	}
+	c.disposed = true
+
+	for state, ico := range c.icons {
+		if ico != nil {
+			ico.Dispose()
+		}
+		delete(c.icons, state)
+	}
+	c.ni = nil
+}
+
+func (c *trayIconController) getIcon(state domain.IconState, targetSize int) *walk.Icon {
 	if ico, ok := c.icons[state]; ok && ico != nil {
 		return ico
 	}
@@ -198,7 +159,6 @@ func (c *trayIconController) getIconLocked(state domain.IconState, targetSize in
 		Width:  targetSize,
 		Height: targetSize,
 	})
-
 	if err != nil || ico == nil {
 		ico, err = walk.NewIconFromResourceId(resID)
 		if err != nil || ico == nil {
@@ -211,30 +171,18 @@ func (c *trayIconController) getIconLocked(state domain.IconState, targetSize in
 	return ico
 }
 
-func (c *trayIconController) getSystemMetricSizeLocked() int {
+func getSystemMetricSize() int {
 	var dpi uint32
 
-	if c.cachedTrayHwnd != 0 {
-		dpi = win.GetDpiForWindow(c.cachedTrayHwnd)
-		if dpi == 0 {
-			c.cachedTrayHwnd = 0
-		}
+	if hwnd := win.FindWindow(trayClassName, nil); hwnd != 0 {
+		dpi = win.GetDpiForWindow(hwnd)
 	}
-
-	if dpi == 0 {
-		c.cachedTrayHwnd = win.FindWindow(trayClassName, nil)
-		if c.cachedTrayHwnd != 0 {
-			dpi = win.GetDpiForWindow(c.cachedTrayHwnd)
-		}
-	}
-
 	if dpi == 0 {
 		if hdc := win.GetDC(0); hdc != 0 {
 			dpi = uint32(win.GetDeviceCaps(hdc, win.LOGPIXELSY))
 			win.ReleaseDC(0, hdc)
 		}
 	}
-
 	if dpi == 0 {
 		dpi = baseDPI
 	}
@@ -242,6 +190,5 @@ func (c *trayIconController) getSystemMetricSizeLocked() int {
 	if size := int(win.GetSystemMetricsForDpi(win.SM_CXSMICON, dpi)); size > 0 {
 		return size
 	}
-
 	return walk.IntFrom96DPI(baseIconSize, int(dpi))
 }
