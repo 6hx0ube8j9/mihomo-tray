@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailscale/walk"
@@ -19,9 +19,8 @@ type tray struct {
 	engine   *Engine
 	ni       *walk.NotifyIcon
 	iconCtrl *trayIconController
-	disposed bool
+	disposed atomic.Bool
 
-	notifyMu       sync.Mutex
 	recentNotifies map[string]time.Time
 
 	hasState               bool
@@ -53,11 +52,9 @@ func newTray(e *Engine) *tray {
 		webModeActions:         make(map[string]*walk.Action, len(webOpenModeOptions)),
 	}
 
-	if !t.initNotifyIcon() {
-		return nil
+	if t.initNotifyIcon() {
+		t.iconCtrl.setState(domain.IconStop)
 	}
-
-	t.iconCtrl.setState(domain.IconStop)
 	return t
 }
 
@@ -69,7 +66,7 @@ func (t *tray) initNotifyIcon() bool {
 	}
 
 	t.ni = ni
-	t.iconCtrl = newTrayIconController(t.engine, ni)
+	t.iconCtrl = newTrayIconController(ni)
 	t.lastProfileFingerprint = "__INIT__"
 
 	t.buildMenuSkeleton()
@@ -84,7 +81,7 @@ func (t *tray) initNotifyIcon() bool {
 }
 
 func (t *tray) rebuild() {
-	if t.disposed || t.engine == nil || t.engine.ctx.Err() != nil {
+	if t.disposed.Load() || t.engine == nil || t.engine.ctx.Err() != nil {
 		return
 	}
 
@@ -103,8 +100,8 @@ func (t *tray) rebuild() {
 	slog.Info("任务栏已重建，系统托盘已恢复")
 }
 
-func (t *tray) refreshDPI(resetCache bool) {
-	if t.disposed {
+func (t *tray) refreshDPI() {
+	if t.disposed.Load() {
 		return
 	}
 	if t.ni == nil {
@@ -112,7 +109,7 @@ func (t *tray) refreshDPI(resetCache bool) {
 		return
 	}
 	if t.iconCtrl != nil {
-		t.iconCtrl.refreshDPI(resetCache)
+		t.iconCtrl.refreshDPI()
 	}
 }
 
@@ -120,7 +117,7 @@ func (t *tray) updateState(state domain.UIState) {
 	t.latestState = state
 	t.hasState = true
 
-	if t.disposed || t.ni == nil || t.iconCtrl == nil {
+	if t.disposed.Load() || t.ni == nil || t.iconCtrl == nil {
 		return
 	}
 
@@ -178,7 +175,7 @@ func (t *tray) updateState(state domain.UIState) {
 }
 
 func (t *tray) showNotification(title, message string) {
-	if t.engine == nil || t.disposed {
+	if t.disposed.Load() || t.ni == nil {
 		return
 	}
 
@@ -191,9 +188,7 @@ func (t *tray) showNotification(title, message string) {
 	key := title + "\x00" + message
 	now := time.Now()
 
-	t.notifyMu.Lock()
 	if lastTime, exists := t.recentNotifies[key]; exists && now.Sub(lastTime) < notifyCooldown {
-		t.notifyMu.Unlock()
 		return
 	}
 	t.recentNotifies[key] = now
@@ -205,23 +200,16 @@ func (t *tray) showNotification(title, message string) {
 			}
 		}
 	}
-	t.notifyMu.Unlock()
 
-	t.engine.postUI(func() {
-		if t.disposed || t.ni == nil {
-			return
-		}
-		if err := t.ni.ShowInfo(title, message); err != nil {
-			slog.Debug("托盘通知失败", "title", title, "err", err)
-		}
-	})
+	if err := t.ni.ShowInfo(title, message); err != nil {
+		slog.Debug("托盘通知失败", "title", title, "err", err)
+	}
 }
 
 func (t *tray) dispose() {
-	if t.disposed {
+	if t.disposed.Swap(true) {
 		return
 	}
-	t.disposed = true
 	t.teardown()
 }
 
@@ -230,31 +218,10 @@ func (t *tray) teardown() {
 		t.ni.Dispose()
 		t.ni = nil
 	}
-
 	if t.iconCtrl != nil {
 		t.iconCtrl.dispose()
 		t.iconCtrl = nil
 	}
-
-	t.resetMenuRefs()
-}
-
-func (t *tray) resetMenuRefs() {
-	t.actProxy = nil
-	t.actTun = nil
-	t.actModeRule = nil
-	t.actModeDirect = nil
-	t.actModeGlobal = nil
-	t.actModeMenu = nil
-	t.menuSwitchProfile = nil
-	t.actAutoStart = nil
-	t.actRunAdmin = nil
-	t.actAdminMenu = nil
-	t.actRemoteWebUI = nil
-	t.actAllowLan = nil
-	t.actReload = nil
-	t.actRestart = nil
-	clear(t.webModeActions)
 }
 
 func (t *tray) buildMenuSkeleton() {
