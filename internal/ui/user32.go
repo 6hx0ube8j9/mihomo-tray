@@ -2,7 +2,10 @@
 // required for thread-level message hooks and control styling.
 package ui
 
-import "syscall"
+import (
+	"syscall"
+	"unsafe"
+)
 
 const (
 	// Windows hook constants and flags
@@ -20,9 +23,13 @@ const (
 	bmSetStyle = 0x00F4
 	bmClick    = 0x00F5
 
-	// Session messages
+	// Session and display messages
 	wmQueryEndSession = 0x0011
 	wmEndSession      = 0x0016
+	wmDPIChanged      = 0x02E0
+
+	// UIPI message filter actions
+	msgfltAllow = 1
 
 	// Message box flags
 	mbSetForeground = 0x00010000
@@ -30,8 +37,26 @@ const (
 )
 
 var (
-	modUser32               = syscall.NewLazyDLL("user32.dll")
-	procSetWindowsHookExW   = modUser32.NewProc("SetWindowsHookExW")
-	procUnhookWindowsHookEx = modUser32.NewProc("UnhookWindowsHookEx")
-	procCallNextHookEx      = modUser32.NewProc("CallNextHookEx")
+	modUser32                         = syscall.NewLazyDLL("user32.dll")
+	procSetWindowsHookExW             = modUser32.NewProc("SetWindowsHookExW")
+	procUnhookWindowsHookEx           = modUser32.NewProc("UnhookWindowsHookEx")
+	procCallNextHookEx                = modUser32.NewProc("CallNextHookEx")
+	procRegisterWindowMessageW        = modUser32.NewProc("RegisterWindowMessageW")
+	procChangeWindowMessageFilterEx   = modUser32.NewProc("ChangeWindowMessageFilterEx")
 )
+
+func registerWindowMessage(name string) uint32 {
+	ptr, err := syscall.UTF16PtrFromString(name)
+	if err != nil || procRegisterWindowMessageW.Find() != nil {
+		return 0
+	}
+	ret, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(ptr)))
+	return uint32(ret)
+}
+
+func allowWindowMessage(hwnd uintptr, msg uint32) {
+	if hwnd == 0 || msg == 0 || procChangeWindowMessageFilterEx.Find() != nil {
+		return
+	}
+	_, _, _ = procChangeWindowMessageFilterEx.Call(hwnd, uintptr(msg), msgfltAllow, 0)
+}
