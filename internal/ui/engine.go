@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"syscall"
 
 	"github.com/tailscale/walk"
 	. "github.com/tailscale/walk/declarative"
@@ -29,6 +28,7 @@ type Engine struct {
 	app        *walk.Application
 	mw         *walk.MainWindow
 
+	sysEvents *systemEventWatcher
 	tray      *tray
 	dashboard *dashboard
 	modalMgr  *modalManager
@@ -71,7 +71,27 @@ func (e *Engine) Run() error {
 		return fmt.Errorf("创建后台宿主窗口失败: %w", err)
 	}
 
-	e.hookShutdown()
+	e.sysEvents = attachSystemEventWatcher(e.mw.Handle(), systemEventCallbacks{
+		onShutdown: func() {
+			if e.onShutdown != nil {
+				e.onShutdown()
+			}
+		},
+		onDisplayChange: func(resetCache bool) {
+			e.postUI(func() {
+				if e.tray != nil {
+					e.tray.refreshDPI(resetCache)
+				}
+			})
+		},
+		onTaskbarCreated: func() {
+			e.postUI(func() {
+				if e.tray != nil {
+					e.tray.rebuild()
+				}
+			})
+		},
+	})
 
 	e.modalMgr = newModalManager()
 	e.tray = newTray(e)
@@ -252,42 +272,6 @@ func (e *Engine) runModalEditor(origin domain.ActionOrigin, key string, cfg edit
 	return accepted
 }
 
-func (e *Engine) hookShutdown() {
-	if e.mw == nil || e.mw.Handle() == 0 {
-		return
-	}
-
-	hwnd := e.mw.Handle()
-	var prevWndProc uintptr
-	var shutdownOnce sync.Once
-
-	newWndProc := syscall.NewCallback(func(h win.HWND, msg uint32, wParam, lParam uintptr) uintptr {
-		switch msg {
-		case wmQueryEndSession:
-			return 1
-
-		case wmEndSession:
-			if wParam != 0 {
-				shutdownOnce.Do(func() {
-					slog.Info("收到系统关机信号")
-					if e.onShutdown != nil {
-						e.onShutdown()
-					}
-				})
-				win.PostQuitMessage(0)
-			}
-			return 0
-		}
-
-		if prevWndProc != 0 {
-			return win.CallWindowProc(prevWndProc, h, msg, wParam, lParam)
-		}
-		return win.DefWindowProc(h, msg, wParam, lParam)
-	})
-
-	prevWndProc = win.SetWindowLongPtr(hwnd, win.GWLP_WNDPROC, newWndProc)
-}
-
 func (e *Engine) listenState() {
 	shutdownUI := func() {
 		if e.app != nil {
@@ -338,12 +322,17 @@ func (e *Engine) listenState() {
 
 func (e *Engine) disposeAll() {
 	e.disposeOnce.Do(func() {
+		if e.sysEvents != nil {
+			e.sysEvents.dispose()
+			e.sysEvents = nil
+		}
 		if e.dashboard != nil {
 			e.dashboard.dispose()
 			e.dashboard = nil
 		}
 		if e.tray != nil {
 			e.tray.dispose()
+			e.tray = nil
 		}
 		if e.mw != nil {
 			e.mw.Dispose()
