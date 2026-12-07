@@ -85,6 +85,8 @@ func (s *WebUIService) ReopenIfActive(forceSync func()) {
 }
 
 func (s *WebUIService) OnKernelReady() {
+	s.coreMgr.InvalidateSetup()
+
 	s.pendingMu.Lock()
 	action := s.pending
 	forceSync := s.pendingForceSync
