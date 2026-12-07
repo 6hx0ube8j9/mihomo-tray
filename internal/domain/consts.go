@@ -118,7 +118,7 @@ const (
 	DefaultSystemProxy          = false
 	DefaultWebOpenMode          = WebOpenModeAuto
 	DefaultRemoteWebUI          = false
-	DefaultRemoteWebUIURL       = "https://metacubex.github.io/metacubexd"
+	DefaultRemoteWebUIURL       = "https://yacd.metacubex.one"
 	DefaultCustomBrowserEnabled = false
 
 	// 订阅与业务限制
