@@ -162,6 +162,10 @@ func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func())
 	}()
 }
 
+func (s *WebUIService) IsActive() bool {
+	return s.coreMgr.IsActive()
+}
+
 func (s *WebUIService) ClearCache() error {
-	return s.coreMgr.ClearCache(s.cfg.BaseDir())
+ 	return s.coreMgr.ClearCache(s.cfg.BaseDir())
 }
