@@ -75,7 +75,7 @@ func GetSystemProxy() (ProxyStatus, error) {
 	server, _, _ := k.GetStringValue("ProxyServer")
 
 	return ProxyStatus{
-		Enabled: err == nil && val == 1,
+		Enabled: err == nil && val != 0,
 		Server:  server,
 	}, nil
 }
@@ -168,6 +168,10 @@ func setPerConnectionOption(list *internetPerConnOptionList, connName *uint16) e
 func applyProxyToList(list *internetPerConnOptionList) error {
 	if err := setPerConnectionOption(list, nil); err != nil {
 		return err
+	}
+
+	if procRasEnumEntries.Find() != nil {
+		return nil
 	}
 
 	entrySize := uint32(unsafe.Sizeof(rasEntryName{}))
