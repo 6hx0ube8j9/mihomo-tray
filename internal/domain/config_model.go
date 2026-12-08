@@ -45,8 +45,6 @@ type KernelConfig struct {
 	ExternalUIURL      string `json:"external-ui-url"`
 	ExternalUIName     string `json:"external-ui-name"`
 
-	ExternalControllerPipe string `json:"-"`
-
 	ExternalControllerCors CorsConfig `json:"external-controller-cors"`
 	Tun                    TunConfig  `json:"tun"`
 }
@@ -122,7 +120,6 @@ func DefaultTrayConfig() TrayConfig {
 			ExternalUI:             DefaultExternalUI,
 			ExternalUIURL:          DefaultExternalUIURL,
 			ExternalUIName:         DefaultExternalUIName,
-			ExternalControllerPipe: IPCNamedPipe,
 			ExternalControllerCors: CorsConfig{
 				AllowPrivateNetwork: DefaultAllowPrivateNetwork,
 				AllowOrigins:        slices.Clone(DefaultAllowOrigins),
