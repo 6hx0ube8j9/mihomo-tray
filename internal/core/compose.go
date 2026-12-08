@@ -149,9 +149,7 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 	if cfg.Config.ExternalController != "" {
 		putTop("external-controller", cfg.Config.ExternalController)
 	}
-	if cfg.Config.ExternalControllerPipe != "" {
-		putTop("external-controller-pipe", cfg.Config.ExternalControllerPipe)
-	}
+	
 	putTop("secret", cfg.Config.Secret)
 	if cfg.Config.ExternalUI != "" {
 		putTop("external-ui", cfg.Config.ExternalUI)
