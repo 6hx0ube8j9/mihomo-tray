@@ -108,8 +108,6 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 	setIfEmpty(&kcfg.ExternalUIName, domain.DefaultExternalUIName, isTainted)
 	sanitizeTrimmedString(&kcfg.ExternalUIURL, isTainted)
 
-	kcfg.ExternalControllerPipe = domain.IPCNamedPipe
-
 	if kcfg.ExternalControllerCors.AllowOrigins == nil {
 		kcfg.ExternalControllerCors.AllowOrigins = slices.Clone(domain.DefaultAllowOrigins)
 		*isTainted = true
