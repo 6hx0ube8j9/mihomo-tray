@@ -130,10 +130,4 @@ const (
 )
 
 // DefaultAllowOrigins 默认跨域白名单
-var DefaultAllowOrigins = []string{
-	"https://legibet.github.io",
-	"https://metacubex.github.io",
-	"https://metacubexd.pages.dev",
-	"https://yacd.metacubex.one",
-	"https://d.metacubex.one",
-}
+var DefaultAllowOrigins = []string{"*"}
