@@ -7,6 +7,7 @@ import (
 	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/state"
 	"mihomo-tray/internal/sys"
+	"mihomo-tray/internal/webui"
 )
 
 // ============================================================================
@@ -139,8 +140,13 @@ func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICo
 }
 
 func (a *Application) handleClearWebUICache(ctx context.Context, _ domain.UICommand) {
-	go func() {
-		if a.ui == nil {
+ 	go func() {
+ 		if a.ui == nil {
+ 			return
+ 		}
+		
+		if a.WebUIService.IsActive() {
+			a.notifyError(ctx, "清理缓存", webui.ErrPanelBusy)
 			return
 		}
 
