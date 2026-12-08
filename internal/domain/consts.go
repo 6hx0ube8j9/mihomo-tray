@@ -122,7 +122,7 @@ const (
 	DefaultCustomBrowserEnabled = false
 
 	// 订阅与业务限制
-	DefaultUserAgent      = "clash-verge (clash.meta)"
+	DefaultUserAgent      = "clash-verge (clash.meta; mihomo)"
 	DefaultUpdateInterval = 3
 	MaxProfileCount       = 10
 	MaxProfileBytes       = 15 * 1024 * 1024
