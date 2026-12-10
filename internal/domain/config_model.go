@@ -1,11 +1,13 @@
 package domain
 
 import (
-	"slices"
-	"strconv"
-	"strings"
-	"time"
-)
+	"crypto/rand"
+	"encoding/hex"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+ )
 
 type TrayConfig struct {
 	General  GeneralConfig  `json:"general"`
@@ -212,6 +214,14 @@ func (p ProfileItem) IsUpdateDue() bool {
 		return true
 	}
 	return time.Since(time.Unix(p.Remote.LastUpdate, 0)) >= time.Duration(p.Remote.Interval)*24*time.Hour
+}
+
+func GenerateSecret() string {
+	b := make([]byte, (DefaultSecretLength+1)/2)
+	if _, err := rand.Read(b); err != nil {
+		return "FallbackSecureSecret"
+	}
+	return hex.EncodeToString(b)[:DefaultSecretLength]
 }
 
 // IsValidSecret reports whether s contains only printable ASCII characters without spaces (33-126).
