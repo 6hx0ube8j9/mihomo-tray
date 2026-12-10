@@ -19,9 +19,22 @@ func (a *Application) handleToggleProxy(ctx context.Context, cmd domain.UIComman
 	})
 }
 
+func (a *Application) runKernelTune(ctx context.Context, title string, task func() (bool, error)) {
+	a.asyncRunError(ctx, title, func() error {
+		changed, err := task()
+		if err != nil {
+			return err
+		}
+		if changed {
+			a.WebUIService.ReloadIfActive()
+		}
+		return nil
+	})
+}
+
 func (a *Application) handleToggleTun(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
-	
+
 	if enable && !sys.IsAdmin() {
 		a.runExclusiveAction(ctx, state.ActionRestart, "TUN 模式", func() error {
 			if a.Cfg.GetConfig().Config.Tun.Enable {
@@ -46,19 +59,19 @@ func (a *Application) handleToggleTun(ctx context.Context, cmd domain.UICommand)
 		return
 	}
 
-	a.asyncRunError(ctx, "TUN 模式", func() error {
+	a.runKernelTune(ctx, "TUN 模式", func() (bool, error) {
 		return a.KernelTuner.ToggleTun(ctx, enable)
 	})
 }
 
 func (a *Application) handleSwitchMode(ctx context.Context, cmd domain.UICommand) {
-	a.asyncRunError(ctx, "路由模式", func() error {
+	a.runKernelTune(ctx, "路由模式", func() (bool, error) {
 		return a.KernelTuner.SwitchMode(ctx, cmd.Payload)
 	})
 }
 
 func (a *Application) handleToggleAllowLan(ctx context.Context, cmd domain.UICommand) {
-	a.asyncRunError(ctx, "局域网代理", func() error {
+	a.runKernelTune(ctx, "局域网代理", func() (bool, error) {
 		return a.KernelTuner.ToggleAllowLan(ctx, cmd.Payload == "true")
 	})
 }
@@ -75,15 +88,12 @@ func (a *Application) handleRequestEditPort(ctx context.Context, _ domain.UIComm
 			return
 		}
 
-		a.asyncRunError(ctx, "端口设置", func() error {
+		a.runKernelTune(ctx, "端口设置", func() (bool, error) {
 			changed, err := a.KernelTuner.ApplyPortConfig(ctx, nMixed, nSocks, nHttp)
-			if err != nil {
-				return err
-			}
-			if changed && a.Cfg.GetConfig().General.SystemProxy {
+			if err == nil && changed && a.Cfg.GetConfig().General.SystemProxy {
 				a.ProxyGuard.Sync()
 			}
-			return nil
+			return changed, err
 		})
 	}()
 }

@@ -52,13 +52,13 @@ func (t *KernelTuner) execAPI(ctx context.Context, call func(context.Context) er
 	return err
 }
 
-func (t *KernelTuner) syncAPI(ctx context.Context, allowSoftTimeout bool, call func(context.Context) error, commit func()) error {
+func (t *KernelTuner) syncAPI(ctx context.Context, allowSoftTimeout bool, call func(context.Context) error, commit func()) (bool, error) {
 	if t.st.GetPhase() != state.PhaseRunning {
-		return errKernelNotReady
+		return false, errKernelNotReady
 	}
 
 	if !t.st.TryBeginAction(state.ActionSyncAPI) {
-		return errSystemBusy
+		return false, errSystemBusy
 	}
 	defer func() {
 		t.st.EndAction()
@@ -66,12 +66,12 @@ func (t *KernelTuner) syncAPI(ctx context.Context, allowSoftTimeout bool, call f
 	}()
 
 	if err := t.execAPI(ctx, call, allowSoftTimeout); err != nil {
-		return err
+		return false, err
 	}
 	if commit != nil {
 		commit()
 	}
-	return nil
+	return true, nil
 }
 
 func (t *KernelTuner) ValidateEnableTun() error {
@@ -85,17 +85,17 @@ func (t *KernelTuner) ValidateEnableTun() error {
 	return nil
 }
 
-func (t *KernelTuner) ToggleTun(ctx context.Context, enable bool) error {
+func (t *KernelTuner) ToggleTun(ctx context.Context, enable bool) (bool, error) {
 	if t.cfg.GetConfig().Config.Tun.Enable == enable {
-		return nil
+		return false, nil
 	}
 
 	if enable {
 		if err := t.ValidateEnableTun(); err != nil {
-			return err
+			return false, err
 		}
 	} else if t.st.GetPhase() != state.PhaseRunning {
-		return errKernelNotReady
+		return false, errKernelNotReady
 	}
 
 	return t.syncAPI(ctx, true, func(reqCtx context.Context) error {
@@ -111,9 +111,9 @@ func (t *KernelTuner) ToggleTun(ctx context.Context, enable bool) error {
 	})
 }
 
-func (t *KernelTuner) SwitchMode(ctx context.Context, mode string) error {
+func (t *KernelTuner) SwitchMode(ctx context.Context, mode string) (bool, error) {
 	if mode == t.cfg.GetConfig().Config.Mode {
-		return nil
+		return false, nil
 	}
 
 	return t.syncAPI(ctx, false, func(reqCtx context.Context) error {
@@ -123,9 +123,9 @@ func (t *KernelTuner) SwitchMode(ctx context.Context, mode string) error {
 	})
 }
 
-func (t *KernelTuner) ToggleAllowLan(ctx context.Context, enable bool) error {
+func (t *KernelTuner) ToggleAllowLan(ctx context.Context, enable bool) (bool, error) {
 	if enable == t.cfg.GetConfig().Config.AllowLan {
-		return nil
+		return false, nil
 	}
 
 	return t.syncAPI(ctx, false, func(reqCtx context.Context) error {
