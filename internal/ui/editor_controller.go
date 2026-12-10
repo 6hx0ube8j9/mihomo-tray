@@ -10,7 +10,6 @@ import (
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/netutil"
-	"mihomo-tray/internal/random"
 	"mihomo-tray/internal/sys"
 )
 
@@ -116,7 +115,7 @@ func (f *controllerEditorForm) widgets() []Widget {
 					Children: []Widget{
 						LineEdit{AssignTo: &f.secretEdit, Text: f.current.Secret},
 						copyLineEditBtn(&f.secretEdit),
-						smallActionBtn("生成", func() { f.secretEdit.SetText(random.String(domain.DefaultSecretLength)) }),
+						smallActionBtn("生成", func() { f.secretEdit.SetText(domain.GenerateSecret()) }),
 					},
 				},
 			},
