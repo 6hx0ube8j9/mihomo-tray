@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       commit_hash:
-        description: "Fork 库的新 Commit Hash 或分支名（留空则仅重新生成 go.sum）"
+        description: "Fork 库的新 Commit Hash 或分支名（如 main，留空则保持当前版本）"
         required: false
         type: string
+      upgrade_all:
+        description: "是否将其他所有依赖包升级到最新版本"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,11 +48,16 @@ jobs:
         env:
           GOPRIVATE: ${{ env.FORK_MODULE }}
           COMMIT_HASH: ${{ inputs.commit_hash }}
+          UPGRADE_ALL: ${{ inputs.upgrade_all }}
         run: |
           HASH=$(echo "$COMMIT_HASH" | xargs)
 
           if [ -n "$HASH" ]; then
             go mod edit -replace="${UPSTREAM_MODULE}=${FORK_MODULE}@${HASH}"
+          fi
+
+          if [ "$UPGRADE_ALL" = "true" ]; then
+            go get -u ./...
           fi
 
           rm -f go.sum
@@ -59,6 +69,6 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add go.mod go.sum
           if ! git diff --staged --quiet; then
-            git commit -m "chore: update fork dependency and regenerate go.sum"
+            git commit -m "chore: update dependencies and regenerate go.sum"
             git push
           fi
