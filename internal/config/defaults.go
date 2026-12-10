@@ -9,7 +9,6 @@ import (
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/fsutil"
 	"mihomo-tray/internal/netutil"
-	"mihomo-tray/internal/random"
 )
 
 const unsetSecretSentinel = "\x00"
@@ -114,16 +113,16 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 	}
 
 	if kcfg.Secret == unsetSecretSentinel {
-		kcfg.Secret = random.String(domain.DefaultSecretLength)
+		kcfg.Secret = domain.GenerateSecret()
 		*isTainted = true
 	} else {
 		trimmedSecret := strings.TrimSpace(kcfg.Secret)
 		if !domain.IsValidSecret(trimmedSecret) {
-			kcfg.Secret = random.String(domain.DefaultSecretLength)
+			kcfg.Secret = domain.GenerateSecret()
 			*isTainted = true
 			slog.Warn("访问密码非法，已重新生成")
 		} else if netutil.IsPublicAddress(kcfg.ExternalController) && trimmedSecret == "" {
-			kcfg.Secret = random.String(domain.DefaultSecretLength)
+			kcfg.Secret = domain.GenerateSecret()
 			*isTainted = true
 			slog.Warn("外网监听未设置密码，已自动生成")
 		} else if trimmedSecret != kcfg.Secret {
