@@ -14,7 +14,7 @@ import (
 // 系统与生命周期指令分发 (Domain: Sys & Lifecycle Actions)
 // ============================================================================
 
-func (a *Application) syncDiskConfigAndPrivilege() (needReopenWebUI bool, err error) {
+func (a *Application) syncDiskConfigAndPrivilege() (needSyncWebUI bool, err error) {
 	prevCfg := a.Cfg.GetConfig()
 	prevCtrl := prevCfg.ControllerSettings()
 	prevUI := prevCfg.Config.ExternalUIName
@@ -32,7 +32,7 @@ func (a *Application) syncDiskConfigAndPrivilege() (needReopenWebUI bool, err er
 
 func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand) {
 	a.runExclusiveProfileAction(ctx, state.ActionReload, "重载配置", a.Cfg.GetActivePath(), func() error {
-		needReopen, err := a.syncDiskConfigAndPrivilege()
+		needSync, err := a.syncDiskConfigAndPrivilege()
 		if err != nil {
 			return err
 		}
@@ -42,8 +42,8 @@ func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand
 		}
 
 		a.ProxyGuard.Sync()
-		if needReopen {
-			a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
+		if needSync {
+			a.WebUIService.SyncIfActive(a.ForceSyncAPI)
 		} else {
 			a.ForceSyncAPI()
 			a.WebUIService.ReloadIfActive()
@@ -54,7 +54,7 @@ func (a *Application) handleReloadConfig(ctx context.Context, _ domain.UICommand
 
 func (a *Application) handleRestartKernel(ctx context.Context, _ domain.UICommand) {
 	a.runExclusiveAction(ctx, state.ActionRestart, "重启内核", func() error {
-		needReopen, err := a.syncDiskConfigAndPrivilege()
+		needSync, err := a.syncDiskConfigAndPrivilege()
 		if err != nil {
 			return err
 		}
@@ -63,8 +63,8 @@ func (a *Application) handleRestartKernel(ctx context.Context, _ domain.UIComman
 			return err
 		}
 
-		if needReopen {
-			a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
+		if needSync {
+			a.WebUIService.SyncIfActive(a.ForceSyncAPI)
 		} else {
 			a.WebUIService.ReloadIfActive()
 		}

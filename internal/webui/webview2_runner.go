@@ -240,7 +240,7 @@ func (a *webviewAdapter) SetDarkMode(isDark bool) {
 	}
 }
 
-func (a *webviewAdapter) Reload() error {
+func (a *webviewAdapter) dispatch(fn func(webview2.WebView)) error {
 	if a.destroyed.Load() || a.w == nil {
 		return nil
 	}
@@ -249,10 +249,22 @@ func (a *webviewAdapter) Reload() error {
 	}
 	a.w.Dispatch(func() {
 		if !a.destroyed.Load() && a.w != nil {
-			a.w.Eval("window.location.reload()")
+			fn(a.w)
 		}
 	})
 	return nil
+}
+
+func (a *webviewAdapter) Reload() error {
+	return a.dispatch(func(w webview2.WebView) {
+		w.Eval("window.location.reload()")
+	})
+}
+
+func (a *webviewAdapter) Navigate(targetURL string) error {
+	return a.dispatch(func(w webview2.WebView) {
+		w.Navigate(targetURL)
+	})
 }
 
 func isWebView2Available() bool {

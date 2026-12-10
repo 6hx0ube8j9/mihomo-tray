@@ -14,6 +14,14 @@ import (
 // Web 面板管理指令分发 (Domain: Panel Actions)
 // ============================================================================
 
+func (a *Application) updateWebUIPref(mutate func(*domain.TrayConfig) bool) {
+	if !a.Cfg.TryUpdate(mutate) {
+		return
+	}
+	a.Presenter.ForcePushUIState()
+	a.WebUIService.SyncIfActive(a.ForceSyncAPI)
+}
+
 func (a *Application) handleOpenWebUI(ctx context.Context, cmd domain.UICommand) {
 	a.asyncRunError(ctx, "打开面板", func() error {
 		return a.WebUIService.Open(a.ForceSyncAPI, cmd.OnDone)
@@ -58,7 +66,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 		if !coreChanged {
 			a.Cfg.Update(applyAppPrefs)
 			a.Presenter.ForcePushUIState()
-			a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
+			a.WebUIService.SyncIfActive(a.ForceSyncAPI)
 			return
 		}
 
@@ -84,7 +92,7 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 				}
 			}
 
-			a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
+			a.WebUIService.SyncIfActive(a.ForceSyncAPI)
 			return nil
 		})
 	}()
@@ -92,36 +100,24 @@ func (a *Application) handleRequestEditController(ctx context.Context, _ domain.
 
 func (a *Application) handleSetWebOpenMode(_ context.Context, cmd domain.UICommand) {
 	targetMode := domain.NormalizeWebOpenMode(cmd.Payload)
-	changed := a.Cfg.TryUpdate(func(c *domain.TrayConfig) bool {
+	a.updateWebUIPref(func(c *domain.TrayConfig) bool {
 		if c.General.WebOpenMode == targetMode {
 			return false
 		}
 		c.General.WebOpenMode = targetMode
 		return true
 	})
-	if !changed {
-		return
-	}
-
-	a.Presenter.ForcePushUIState()
-	a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
 }
 
 func (a *Application) handleToggleRemoteWebUI(_ context.Context, cmd domain.UICommand) {
-	b := (cmd.Payload == "true")
-	changed := a.Cfg.TryUpdate(func(c *domain.TrayConfig) bool {
+	b := cmd.Payload == "true"
+	a.updateWebUIPref(func(c *domain.TrayConfig) bool {
 		if c.General.RemoteWebUI == b {
 			return false
 		}
 		c.General.RemoteWebUI = b
 		return true
 	})
-	if !changed {
-		return
-	}
-
-	a.Presenter.ForcePushUIState()
-	a.WebUIService.ReopenIfActive(a.ForceSyncAPI)
 }
 
 func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICommand) {
@@ -140,11 +136,11 @@ func (a *Application) handleCopyWebUIPassword(ctx context.Context, _ domain.UICo
 }
 
 func (a *Application) handleClearWebUICache(ctx context.Context, _ domain.UICommand) {
- 	go func() {
- 		if a.ui == nil {
- 			return
- 		}
-		
+	go func() {
+		if a.ui == nil {
+			return
+		}
+
 		if a.WebUIService.IsActive() {
 			a.notifyError(ctx, "清理缓存", webui.ErrPanelBusy)
 			return

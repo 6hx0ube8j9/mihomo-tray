@@ -82,6 +82,13 @@ func isCDPAlive(port string) bool {
 	return err == nil && targets != nil
 }
 
+func isValidCDPPageTarget(t cdpTarget) bool {
+	if t.Type != "" && t.Type != "page" {
+		return false
+	}
+	return t.URL != "" && t.URL != "about:blank"
+}
+
 func findCDPPageTarget(debugPort string) (id string, title string, found bool) {
 	targets, err := getCDPTargets(debugPort)
 	if err != nil {
@@ -89,10 +96,7 @@ func findCDPPageTarget(debugPort string) (id string, title string, found bool) {
 	}
 
 	for _, t := range targets {
-		if t.Type != "" && t.Type != "page" {
-			continue
-		}
-		if t.URL != "" && t.URL != "about:blank" {
+		if isValidCDPPageTarget(t) {
 			return t.ID, t.Title, true
 		}
 	}
@@ -122,19 +126,16 @@ func closeAllCDPTargets(debugPort string) {
 	}
 }
 
-func reloadCDPPageTargets(debugPort string) error {
+func execCDPOnPageTargets(debugPort, jsonCmd string) error {
 	targets, err := getCDPTargets(debugPort)
 	if err != nil {
 		return err
 	}
 
 	var lastErr error
-	reloaded := 0
+	sent := 0
 	for _, t := range targets {
-		if t.Type != "" && t.Type != "page" {
-			continue
-		}
-		if t.URL == "" || t.URL == "about:blank" {
+		if !isValidCDPPageTarget(t) {
 			continue
 		}
 
@@ -142,17 +143,37 @@ func reloadCDPPageTargets(debugPort string) error {
 		if wsPath == "" {
 			continue
 		}
-		if err := sendCDPCommand(debugPort, wsPath, `{"id":1,"method":"Page.reload"}`); err != nil {
+		if err := sendCDPCommand(debugPort, wsPath, jsonCmd); err != nil {
 			lastErr = err
 			continue
 		}
-		reloaded++
+		sent++
 	}
 
-	if reloaded == 0 && lastErr != nil {
+	if sent == 0 && lastErr != nil {
 		return lastErr
 	}
 	return nil
+}
+
+func reloadCDPPageTargets(debugPort string) error {
+	return execCDPOnPageTargets(debugPort, `{"id":1,"method":"Page.reload"}`)
+}
+
+func navigateCDPPageTargets(debugPort, targetURL string) error {
+	payload, err := json.Marshal(struct {
+		ID     int               `json:"id"`
+		Method string            `json:"method"`
+		Params map[string]string `json:"params"`
+	}{
+		ID:     1,
+		Method: "Page.navigate",
+		Params: map[string]string{"url": targetURL},
+	})
+	if err != nil {
+		return err
+	}
+	return execCDPOnPageTargets(debugPort, string(payload))
 }
 
 func resolveCDPTargetWSPath(t cdpTarget) string {

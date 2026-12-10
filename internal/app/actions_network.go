@@ -13,12 +13,6 @@ import (
 // 系统代理与网络调优指令分发 (Domain: ProxyGuard & Tuner Actions)
 // ============================================================================
 
-func (a *Application) handleToggleProxy(ctx context.Context, cmd domain.UICommand) {
-	a.asyncRunError(ctx, "系统代理", func() error {
-		return a.ProxyGuard.SetProxy(cmd.Payload == "true")
-	})
-}
-
 func (a *Application) runKernelTune(ctx context.Context, title string, task func() (bool, error)) {
 	a.asyncRunError(ctx, title, func() error {
 		changed, err := task()
@@ -29,6 +23,12 @@ func (a *Application) runKernelTune(ctx context.Context, title string, task func
 			a.WebUIService.ReloadIfActive()
 		}
 		return nil
+	})
+}
+
+func (a *Application) handleToggleProxy(ctx context.Context, cmd domain.UICommand) {
+	a.asyncRunError(ctx, "系统代理", func() error {
+		return a.ProxyGuard.SetProxy(cmd.Payload == "true")
 	})
 }
 

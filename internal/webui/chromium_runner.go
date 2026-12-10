@@ -48,10 +48,10 @@ func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirN
 	return m.startBrowserProcess(cfg, cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, abortCh)
 }
 
-func (m *Manager) reloadChromium() error {
+func (m *Manager) activeChromiumDebugPort() string {
 	pid := m.isolatedPID.Load()
 	if pid == 0 {
-		return nil
+		return ""
 	}
 
 	m.stateMu.Lock()
@@ -60,9 +60,25 @@ func (m *Manager) reloadChromium() error {
 	m.stateMu.Unlock()
 
 	if debugPort == "" || !m.isChromiumProcessAlive(pid, exeName, debugPort) {
+		return ""
+	}
+	return debugPort
+}
+
+func (m *Manager) reloadChromium() error {
+	debugPort := m.activeChromiumDebugPort()
+	if debugPort == "" {
 		return nil
 	}
 	return reloadCDPPageTargets(debugPort)
+}
+
+func (m *Manager) navigateChromium(targetURL string) error {
+	debugPort := m.activeChromiumDebugPort()
+	if debugPort == "" {
+		return nil
+	}
+	return navigateCDPPageTargets(debugPort, targetURL)
 }
 
 func (m *Manager) isChromiumActive(hasNative bool) bool {
@@ -91,6 +107,7 @@ func (m *Manager) isChromiumActive(hasNative bool) bool {
 		}
 		if !hasNative {
 			m.activeSignature = ""
+			m.activeCarrier = ""
 		}
 		m.stateMu.Unlock()
 	}

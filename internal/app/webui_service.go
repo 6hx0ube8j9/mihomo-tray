@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"log/slog"
 	"sync"
 
@@ -15,7 +14,7 @@ type webUIPendingAction uint8
 const (
 	webUIPendingNone webUIPendingAction = iota
 	webUIPendingReload
-	webUIPendingReopen
+	webUIPendingSync
 )
 
 type WebUIService struct {
@@ -44,11 +43,19 @@ func (s *WebUIService) Open(forceSync func(), onReady func()) error {
 		return errKernelNotReady
 	}
 
+	if forceSync != nil {
+		forceSync()
+	}
+
+	return s.coreMgr.Launch(s.buildConfig(), onReady)
+}
+
+func (s *WebUIService) buildConfig() webui.Config {
 	cfg := s.cfg.GetConfig()
 	ctrl := cfg.ControllerSettings()
 	proxyPort, _ := cfg.EffectiveSystemProxyPortStr()
 
-	wcfg := webui.Config{
+	return webui.Config{
 		APIAddr:              ctrl.Addr,
 		Secret:               ctrl.Secret,
 		ProxyPort:            proxyPort,
@@ -61,12 +68,6 @@ func (s *WebUIService) Open(forceSync func(), onReady func()) error {
 		CustomBrowserPath:    ctrl.CustomBrowserPath,
 		IsDark:               s.st.GetSystemTheme().IsDark(),
 	}
-
-	if forceSync != nil {
-		forceSync()
-	}
-
-	return s.coreMgr.Launch(wcfg, onReady)
 }
 
 func (s *WebUIService) ReloadIfActive() {
@@ -76,12 +77,11 @@ func (s *WebUIService) ReloadIfActive() {
 	s.schedulePending(webUIPendingReload, nil)
 }
 
-func (s *WebUIService) ReopenIfActive(forceSync func()) {
+func (s *WebUIService) SyncIfActive(forceSync func()) {
 	if !s.coreMgr.IsActive() {
 		return
 	}
-	s.coreMgr.Cleanup()
-	s.schedulePending(webUIPendingReopen, forceSync)
+	s.schedulePending(webUIPendingSync, forceSync)
 }
 
 func (s *WebUIService) OnKernelReady() {
@@ -124,7 +124,7 @@ func (s *WebUIService) schedulePending(action webUIPendingAction, forceSync func
 		return
 	}
 
-	if action == webUIPendingReload && s.pending == webUIPendingReopen {
+	if action == webUIPendingReload && s.pending == webUIPendingSync {
 		s.pendingMu.Unlock()
 		return
 	}
@@ -142,21 +142,21 @@ func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func())
 			}
 		}()
 
-		if s.st.IsExiting() {
+		if s.st.IsExiting() || s.st.GetPhase() != state.PhaseRunning || !s.coreMgr.IsActive() {
 			return
 		}
 
 		switch action {
 		case webUIPendingReload:
-			if !s.coreMgr.IsActive() {
-				return
-			}
 			if err := s.coreMgr.Reload(); err != nil {
 				slog.Warn("刷新 Web 面板失败", "err", err)
 			}
-		case webUIPendingReopen:
-			if err := s.Open(forceSync, nil); err != nil && !s.st.IsExiting() && !errors.Is(err, errKernelNotReady) {
-				slog.Warn("恢复 Web 面板失败", "err", err)
+		case webUIPendingSync:
+			if forceSync != nil {
+				forceSync()
+			}
+			if err := s.coreMgr.Sync(s.buildConfig()); err != nil && !s.st.IsExiting() {
+				slog.Warn("同步 Web 面板失败", "err", err)
 			}
 		}
 	}()
@@ -167,5 +167,5 @@ func (s *WebUIService) IsActive() bool {
 }
 
 func (s *WebUIService) ClearCache() error {
- 	return s.coreMgr.ClearCache(s.cfg.BaseDir())
+	return s.coreMgr.ClearCache(s.cfg.BaseDir())
 }
