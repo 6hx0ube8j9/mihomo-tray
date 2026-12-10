@@ -106,8 +106,7 @@ func (m *Manager) isChromiumActive(hasNative bool) bool {
 			m.isolatedExeName = ""
 		}
 		if !hasNative {
-			m.activeSignature = ""
-			m.activeCarrier = ""
+			m.session = activeSession{}
 		}
 		m.stateMu.Unlock()
 	}

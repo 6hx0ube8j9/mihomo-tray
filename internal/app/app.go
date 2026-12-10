@@ -218,8 +218,11 @@ func (a *Application) eventLoop(ctx context.Context) {
 			})
 		}
 
-		if res.PortChanged && a.Cfg.GetConfig().General.SystemProxy {
-			a.ProxyGuard.Sync()
+		if res.PortChanged {
+			if a.Cfg.GetConfig().General.SystemProxy {
+				a.ProxyGuard.Sync()
+			}
+			a.WebUIService.ReconcileProxyIfActive()
 		}
 
 		if res.Changed || res.TunRollback {

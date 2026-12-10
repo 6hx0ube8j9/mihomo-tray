@@ -151,9 +151,18 @@ func formatRemoteURL(cleanBase string, style remoteURLStyle, query string, force
 }
 
 func buildQueryArgs(host, port, secret string) string {
-	q := url.Values{}
-	q.Set("hostname", host)
-	q.Set("port", port)
-	q.Set("secret", secret)
-	return q.Encode()
+ 	q := url.Values{}
+ 	q.Set("hostname", host)
+ 	q.Set("port", port)
+ 	q.Set("secret", secret)
+ 	return q.Encode()
+ }
+
+func buildLaunchSyncKey(carrier string, cfg Config) string {
+	_, _, hostPort := parseAPIAddress(cfg.APIAddr)
+	panel := "local:" + strings.ToLower(strings.Trim(cfg.UIName, "/"))
+	if cfg.RemoteWebUI {
+		panel = "remote:" + strings.ToLower(normalizeRemoteRawURL(cfg.RemoteWebUIURL))
+	}
+	return carrier + "\x00" + panel + "\x00" + hostPort + "\x00" + cfg.Secret
 }

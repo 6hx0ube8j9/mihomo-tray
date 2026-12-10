@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"mihomo-tray/internal/browser"
 	"mihomo-tray/internal/domain"
@@ -51,11 +49,24 @@ type webviewSession interface {
 	Navigate(targetURL string) error
 }
 
+type activeSession struct {
+	signature string
+	carrier   string
+	proxyPort string
+}
+
+type launchPlan struct {
+	finalURL    string
+	appHostPort string
+	launchKey   string
+	setupGen    uint64
+	forceSetup  bool
+}
+
 type Manager struct {
 	debugPort       string
 	isolatedExeName string
-	activeSignature string
-	activeCarrier   string
+	session         activeSession
 	syncedLaunchKey string
 	setupGen        uint64
 	isolatedPID     atomic.Uint32
@@ -64,11 +75,9 @@ type Manager struct {
 	stateMu         sync.Mutex
 	abortCh         chan struct{}
 
-	wvMu sync.RWMutex
-	wv   webviewSession
-
-	cacheDirMu       sync.Mutex
-	resolvedCacheDir string
+	wvMu  sync.RWMutex
+	wv    webviewSession
+	cache cacheStore
 }
 
 func NewManager() *Manager {
@@ -90,21 +99,34 @@ func (m *Manager) Launch(cfg Config, onReady func()) error {
 	return m.launchLocked(cfg, m.currentAbortCh())
 }
 
+func (m *Manager) Reload(cfg Config) error {
+	return m.runIfActive(func() error {
+		if m.isProxyStale(cfg) {
+			return m.relaunchLocked(cfg)
+		}
+		if wv := m.activeWebView(); wv != nil {
+			return wv.Reload()
+		}
+		return m.reloadChromium()
+	})
+}
+
+func (m *Manager) ReconcileProxy(cfg Config) error {
+	return m.runIfActive(func() error {
+		if !m.isProxyStale(cfg) {
+			return nil
+		}
+		return m.relaunchLocked(cfg)
+	})
+}
+
 func (m *Manager) Sync(cfg Config) error {
-	if !m.launchMu.TryLock() {
-		return nil
-	}
-	defer m.launchMu.Unlock()
-
-	if !m.IsActive() {
-		return nil
-	}
-	if m.tryNavigateInPlace(cfg) {
-		return nil
-	}
-
-	m.cleanupSessions()
-	return m.launchLocked(cfg, m.currentAbortCh())
+	return m.runIfActive(func() error {
+		if m.tryNavigateInPlace(cfg) {
+			return nil
+		}
+		return m.relaunchLocked(cfg)
+	})
 }
 
 func (m *Manager) InvalidateSetup() {
@@ -114,23 +136,9 @@ func (m *Manager) InvalidateSetup() {
 	m.stateMu.Unlock()
 }
 
-func (m *Manager) Reload() error {
-	m.wvMu.RLock()
-	wv := m.wv
-	m.wvMu.RUnlock()
-	if wv != nil {
-		return wv.Reload()
-	}
-	return m.reloadChromium()
-}
-
 func (m *Manager) IsActive() bool {
-	m.wvMu.RLock()
-	isNativeActive := m.wv != nil
-	m.wvMu.RUnlock()
-
-	isChromiumActive := m.isChromiumActive(isNativeActive)
-	return isNativeActive || isChromiumActive
+	isNativeActive := m.activeWebView() != nil
+	return isNativeActive || m.isChromiumActive(isNativeActive)
 }
 
 func (m *Manager) UpdateTheme(isDark bool) {
@@ -165,52 +173,19 @@ func (m *Manager) ClearCache(baseDir string) error {
 
 	m.InvalidateSetup()
 	resetWebViewRecoveryState()
+	return m.cache.clear(baseDir)
+}
 
-	m.cacheDirMu.Lock()
-	m.resolvedCacheDir = ""
-	m.cacheDirMu.Unlock()
-
-	var targets []string
-	if baseDir != "" {
-		targets = append(targets, filepath.Clean(filepath.Join(baseDir, domain.WebCacheDir)))
+func (m *Manager) runIfActive(fn func() error) error {
+	if !m.launchMu.TryLock() {
+		return nil
 	}
+	defer m.launchMu.Unlock()
 
-	var fallbackParent string
-	if userCache, err := os.UserCacheDir(); err == nil && userCache != "" {
-		fallbackParent = filepath.Clean(filepath.Join(userCache, domain.FallbackCacheAppDir))
-		fallbackCache := filepath.Join(fallbackParent, domain.WebCacheDir)
-		if len(targets) == 0 || !strings.EqualFold(targets[0], fallbackCache) {
-			targets = append(targets, fallbackCache)
-		}
+	if !m.IsActive() {
+		return nil
 	}
-
-	var lastErr error
-	for _, cacheDir := range targets {
-		var dirErr error
-		for i := 0; i < 2; i++ {
-			if err := os.RemoveAll(cacheDir); err == nil {
-				dirErr = nil
-				break
-			} else {
-				dirErr = err
-				if i == 0 {
-					time.Sleep(120 * time.Millisecond)
-				}
-			}
-		}
-		if dirErr != nil {
-			lastErr = dirErr
-		}
-	}
-
-	if fallbackParent != "" {
-		_ = os.Remove(fallbackParent)
-	}
-
-	if lastErr != nil {
-		return fmt.Errorf("%w: %w", ErrCacheBusy, lastErr)
-	}
-	return nil
+	return fn()
 }
 
 func (m *Manager) launchLocked(cfg Config, abortCh <-chan struct{}) error {
@@ -229,67 +204,81 @@ func (m *Manager) launchLocked(cfg Config, abortCh <-chan struct{}) error {
 	}
 }
 
+func (m *Manager) relaunchLocked(cfg Config) error {
+	m.cleanupSessions()
+	return m.launchLocked(cfg, m.currentAbortCh())
+}
+
+func (m *Manager) isProxyStale(cfg Config) bool {
+	return cfg.RemoteWebUI && m.sessionSnapshot().proxyPort != normalizeProxyPort(cfg.ProxyPort)
+}
+
 func (m *Manager) tryNavigateInPlace(cfg Config) bool {
-	mode := domain.NormalizeWebOpenMode(cfg.WebOpenMode)
-	if mode == domain.WebOpenModeBrowser {
+	if m.isProxyStale(cfg) {
 		return false
 	}
 
-	m.wvMu.RLock()
-	wv := m.wv
-	m.wvMu.RUnlock()
+	wv := m.activeWebView()
+	sig, carrier, ok := m.resolveInPlaceTarget(cfg, wv)
+	if !ok {
+		return false
+	}
+
+	plan := m.prepareLaunchPlan(cfg, carrier)
+	if plan.forceSetup {
+		var err error
+		if wv != nil {
+			err = wv.Navigate(plan.finalURL)
+		} else {
+			err = m.navigateChromium(plan.finalURL)
+		}
+		if err != nil {
+			slog.Warn("Web 面板原地跳转失败，回退重开", "err", err)
+			return false
+		}
+	}
+
+	m.commitActiveSession(sig, carrier, plan)
+	return true
+}
+
+func (m *Manager) resolveInPlaceTarget(cfg Config, wv webviewSession) (sig, carrier string, ok bool) {
+	mode := domain.NormalizeWebOpenMode(cfg.WebOpenMode)
+	if mode == domain.WebOpenModeBrowser {
+		return "", "", false
+	}
 
 	if wv != nil {
 		if mode != domain.WebOpenModeWebView && mode != domain.WebOpenModeAuto {
-			return false
+			return "", "", false
 		}
-		const carrier = domain.WebOpenModeWebView
-
-		finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
-		if err := wv.Navigate(finalURL); err != nil {
-			slog.Warn("WebView2 原地跳转失败，回退重开", "err", err)
-			return false
-		}
-		m.commitActiveSession(mode, carrier, launchKey, setupGen)
-		return true
+		return mode, domain.WebOpenModeWebView, true
 	}
 
 	if !m.isChromiumActive(false) {
-		return false
+		return "", "", false
 	}
 
-	var sig, carrier string
+	sess := m.sessionSnapshot()
 	switch mode {
 	case domain.WebOpenModeApp:
 		browserPath, dirName, err := resolveAppBrowser(cfg.BaseDir, cfg.CustomBrowserEnabled, strings.TrimSpace(cfg.CustomBrowserPath))
 		if err != nil {
-			return false
+			return "", "", false
 		}
 		appSig := buildAppSignature(browserPath, dirName)
-		if m.getActiveCarrier() != appSig {
-			return false
+		if sess.carrier != appSig {
+			return "", "", false
 		}
-		sig, carrier = appSig, appSig
+		return appSig, appSig, true
 	case domain.WebOpenModeAuto:
-		if m.getActiveSignature() != domain.WebOpenModeAuto {
-			return false
+		if sess.signature != domain.WebOpenModeAuto || sess.carrier == "" {
+			return "", "", false
 		}
-		carrier = m.getActiveCarrier()
-		if carrier == "" {
-			return false
-		}
-		sig = domain.WebOpenModeAuto
+		return domain.WebOpenModeAuto, sess.carrier, true
 	default:
-		return false
+		return "", "", false
 	}
-
-	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
-	if err := m.navigateChromium(finalURL); err != nil {
-		slog.Warn("Chromium 原地跳转失败，回退重开", "err", err)
-		return false
-	}
-	m.commitActiveSession(sig, carrier, launchKey, setupGen)
-	return true
 }
 
 func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath string, abortCh <-chan struct{}) error {
@@ -310,16 +299,16 @@ func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath s
 	}
 
 	carrier := domain.WebOpenModeBrowser + "|" + strings.ToLower(filepath.Clean(resolvedPath))
-	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
-	if err := m.openCustomBrowserTab(resolvedPath, finalURL); err != nil {
+	plan := m.prepareLaunchPlan(cfg, carrier)
+	if err := m.openCustomBrowserTab(resolvedPath, plan.finalURL); err != nil {
 		return err
 	}
-	m.commitLaunchSync(launchKey, setupGen)
+	m.commitLaunchSync(plan)
 	return nil
 }
 
 func (m *Manager) launchWebViewMode(cfg Config, abortCh <-chan struct{}) error {
-	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
+	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
 	if err != nil {
 		return fmt.Errorf("WebView2 缓存目录不可写: %w", err)
 	}
@@ -333,7 +322,7 @@ func (m *Manager) launchWebViewMode(cfg Config, abortCh <-chan struct{}) error {
 }
 
 func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath string, abortCh <-chan struct{}) error {
-	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
+	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
 	if err != nil {
 		return fmt.Errorf("App 模式缓存目录不可写: %w", err)
 	}
@@ -352,7 +341,7 @@ func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath strin
 }
 
 func (m *Manager) launchAutoMode(cfg Config, abortCh <-chan struct{}) error {
-	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
+	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
 	if err != nil {
 		if isAborted(abortCh) {
 			return nil
@@ -401,13 +390,13 @@ func (m *Manager) launchAutoMode(cfg Config, abortCh <-chan struct{}) error {
 }
 
 func (m *Manager) launchSystemBrowser(cfg Config) error {
-	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, domain.WebOpenModeBrowser+"|system")
- 	if err := m.openSystemBrowser(finalURL); err != nil {
- 		return err
- 	}
- 	m.commitLaunchSync(launchKey, setupGen)
- 	return nil
- }
+	plan := m.prepareLaunchPlan(cfg, domain.WebOpenModeBrowser+"|system")
+	if err := m.openSystemBrowser(plan.finalURL); err != nil {
+		return err
+	}
+	m.commitLaunchSync(plan)
+	return nil
+}
 
 func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, sig, carrier string, abortCh <-chan struct{}) error {
 	return m.startWindow(cfg, sig, carrier, abortCh, func(finalURL, _ string) error {
@@ -432,8 +421,8 @@ func (m *Manager) startWindow(
 		return nil
 	}
 
-	finalURL, appHostPort, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
-	if err := launch(finalURL, appHostPort); err != nil {
+	plan := m.prepareLaunchPlan(cfg, carrier)
+	if err := launch(plan.finalURL, plan.appHostPort); err != nil {
 		cleanup()
 		if errors.Is(err, errLaunchAborted) {
 			return nil
@@ -447,72 +436,46 @@ func (m *Manager) startWindow(
 		cleanup()
 		return nil
 	}
-	m.activeSignature = sig
-	m.activeCarrier = carrier
-	if m.setupGen == setupGen {
-		m.syncedLaunchKey = launchKey
+	m.session = activeSession{
+		signature: sig,
+		carrier:   carrier,
+		proxyPort: normalizeProxyPort(cfg.ProxyPort),
+	}
+	if m.setupGen == plan.setupGen {
+		m.syncedLaunchKey = plan.launchKey
 	}
 	m.stateMu.Unlock()
 	return nil
 }
 
-func (m *Manager) prepareLaunchURL(cfg Config, carrier string) (finalURL, appHostPort, launchKey string, setupGen uint64) {
-	launchKey = buildLaunchSyncKey(carrier, cfg)
+func (m *Manager) prepareLaunchPlan(cfg Config, carrier string) launchPlan {
+	launchKey := buildLaunchSyncKey(carrier, cfg)
 
 	m.stateMu.Lock()
-	setupGen = m.setupGen
+	setupGen := m.setupGen
 	forceSetup := m.syncedLaunchKey == "" || m.syncedLaunchKey != launchKey
 	m.stateMu.Unlock()
 
-	finalURL, appHostPort = buildFinalURL(cfg, forceSetup)
-	return finalURL, appHostPort, launchKey, setupGen
+	finalURL, appHostPort := buildFinalURL(cfg, forceSetup)
+	return launchPlan{
+		finalURL:    finalURL,
+		appHostPort: appHostPort,
+		launchKey:   launchKey,
+		setupGen:    setupGen,
+		forceSetup:  forceSetup,
+	}
 }
 
-func (m *Manager) commitLaunchSync(launchKey string, setupGen uint64) {
+func (m *Manager) commitLaunchSync(plan launchPlan) {
 	m.stateMu.Lock()
-	if m.setupGen == setupGen {
-		m.syncedLaunchKey = launchKey
+	if m.setupGen == plan.setupGen {
+		m.syncedLaunchKey = plan.launchKey
 	}
 	m.stateMu.Unlock()
 }
 
-func (m *Manager) resolveCacheRoot(baseDir string) (string, error) {
-	m.cacheDirMu.Lock()
-	defer m.cacheDirMu.Unlock()
-
-	if m.resolvedCacheDir != "" {
-		return m.resolvedCacheDir, nil
-	}
-
-	var primaryErr error
-	if baseDir != "" {
-		primaryRoot := filepath.Join(baseDir, domain.WebCacheDir)
-		if err := sys.ValidateDirWritable(primaryRoot); err == nil {
-			m.resolvedCacheDir = primaryRoot
-			return primaryRoot, nil
-		} else {
-			primaryErr = err
-		}
-	}
-
-	if userCache, err := os.UserCacheDir(); err == nil && userCache != "" {
-		fallbackRoot := filepath.Join(userCache, domain.FallbackCacheAppDir, domain.WebCacheDir)
-		if err := sys.ValidateDirWritable(fallbackRoot); err == nil {
-			m.resolvedCacheDir = fallbackRoot
-			return fallbackRoot, nil
-		} else if primaryErr == nil {
-			primaryErr = err
-		}
-	}
-
-	if primaryErr != nil {
-		return "", primaryErr
-	}
-	return "", sys.ErrInvalidPath
-}
-
 func (m *Manager) tryReuseWindow(targetSig string) bool {
-	if currSig := m.getActiveSignature(); currSig != "" && currSig != targetSig {
+	if currSig := m.sessionSnapshot().signature; currSig != "" && currSig != targetSig {
 		m.cleanupSessions()
 		return false
 	}
@@ -558,32 +521,31 @@ func isAborted(ch <-chan struct{}) bool {
 	}
 }
 
-func (m *Manager) getActiveSignature() string {
-	m.stateMu.Lock()
-	defer m.stateMu.Unlock()
-	return m.activeSignature
+func (m *Manager) activeWebView() webviewSession {
+	m.wvMu.RLock()
+	defer m.wvMu.RUnlock()
+	return m.wv
 }
 
-func (m *Manager) getActiveCarrier() string {
+func (m *Manager) sessionSnapshot() activeSession {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
-	return m.activeCarrier
+	return m.session
 }
 
-func (m *Manager) commitActiveSession(sig, carrier, launchKey string, setupGen uint64) {
+func (m *Manager) commitActiveSession(sig, carrier string, plan launchPlan) {
 	m.stateMu.Lock()
-	m.activeSignature = sig
-	m.activeCarrier = carrier
-	if m.setupGen == setupGen {
-		m.syncedLaunchKey = launchKey
+	m.session.signature = sig
+	m.session.carrier = carrier
+	if m.setupGen == plan.setupGen {
+		m.syncedLaunchKey = plan.launchKey
 	}
 	m.stateMu.Unlock()
 }
 
 func (m *Manager) clearActiveSession() {
 	m.stateMu.Lock()
-	m.activeSignature = ""
-	m.activeCarrier = ""
+	m.session = activeSession{}
 	m.stateMu.Unlock()
 }
 
@@ -632,18 +594,17 @@ func buildAppSignature(browserPath, dataDir string) string {
 	return fmt.Sprintf("%s|%s|%s", domain.WebOpenModeApp, cleanPath, cleanDir)
 }
 
-func buildLaunchSyncKey(carrier string, cfg Config) string {
-	_, _, hostPort := parseAPIAddress(cfg.APIAddr)
-	panel := "local:" + strings.ToLower(strings.Trim(cfg.UIName, "/"))
-	if cfg.RemoteWebUI {
-		panel = "remote:" + strings.ToLower(normalizeRemoteRawURL(cfg.RemoteWebUIURL))
+func normalizeProxyPort(proxyPort string) string {
+	p := strings.TrimSpace(proxyPort)
+	if p == "" || p == "0" {
+		return ""
 	}
-	return carrier + "\x00" + panel + "\x00" + hostPort + "\x00" + cfg.Secret
+	return p
 }
 
 func buildProxyArgs(proxyPort string) []string {
-	p := strings.TrimSpace(proxyPort)
-	if p == "" || p == "0" {
+	p := normalizeProxyPort(proxyPort)
+	if p == "" {
 		return nil
 	}
 	return []string{
