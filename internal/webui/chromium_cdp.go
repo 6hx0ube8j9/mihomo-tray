@@ -22,12 +22,13 @@ import (
 const (
 	fallbackDebugPort = "53819"
 	cdpHost           = domain.LocalhostIP
-	cdpWSDialTimeout  = 500 * time.Millisecond
-	cdpWSOpTimeout    = 1500 * time.Millisecond
+	cdpHTTPTimeout    = 1 * time.Second
+	cdpWSDialTimeout  = 1 * time.Second
+	cdpWSOpTimeout    = 2500 * time.Millisecond
 )
 
 var cdpClient = &http.Client{
-	Timeout: 300 * time.Millisecond,
+	Timeout: cdpHTTPTimeout,
 	Transport: &http.Transport{
 		Proxy:             nil,
 		DisableKeepAlives: true,

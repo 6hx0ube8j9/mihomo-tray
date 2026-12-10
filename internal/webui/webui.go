@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -57,9 +58,9 @@ type Manager struct {
 	setupGen        uint64
 	isolatedPID     atomic.Uint32
 	hwnd            atomic.Uintptr
-	cleanupGen      atomic.Uint64
 	launchMu        sync.Mutex
 	stateMu         sync.Mutex
+	abortCh         chan struct{}
 
 	wvMu sync.RWMutex
 	wv   webviewSession
@@ -69,7 +70,9 @@ type Manager struct {
 }
 
 func NewManager() *Manager {
-	return &Manager{}
+	return &Manager{
+		abortCh: make(chan struct{}),
+	}
 }
 
 func (m *Manager) Launch(cfg Config, onReady func()) error {
@@ -82,19 +85,19 @@ func (m *Manager) Launch(cfg Config, onReady func()) error {
 	}
 	defer m.launchMu.Unlock()
 
-	launchGen := m.cleanupGen.Load()
+	abortCh := m.currentAbortCh()
 	mode := domain.NormalizeWebOpenMode(cfg.WebOpenMode)
 	customPath := strings.TrimSpace(cfg.CustomBrowserPath)
 
 	switch mode {
 	case domain.WebOpenModeBrowser:
-		return m.launchBrowserMode(cfg, cfg.CustomBrowserEnabled, customPath, launchGen)
+		return m.launchBrowserMode(cfg, cfg.CustomBrowserEnabled, customPath, abortCh)
 	case domain.WebOpenModeWebView:
-		return m.launchWebViewMode(cfg, launchGen)
+		return m.launchWebViewMode(cfg, abortCh)
 	case domain.WebOpenModeApp:
-		return m.launchAppMode(cfg, cfg.CustomBrowserEnabled, customPath, launchGen)
+		return m.launchAppMode(cfg, cfg.CustomBrowserEnabled, customPath, abortCh)
 	default:
-		return m.launchAutoMode(cfg, launchGen)
+		return m.launchAutoMode(cfg, abortCh)
 	}
 }
 
@@ -134,7 +137,13 @@ func (m *Manager) UpdateTheme(isDark bool) {
 }
 
 func (m *Manager) Cleanup() {
-	m.cleanupGen.Add(1)
+	m.stateMu.Lock()
+	if m.abortCh != nil {
+		close(m.abortCh)
+	}
+	m.abortCh = make(chan struct{})
+	m.stateMu.Unlock()
+
 	m.cleanupSessions()
 }
 
@@ -149,6 +158,7 @@ func (m *Manager) ClearCache(baseDir string) error {
 	}
 
 	m.InvalidateSetup()
+	resetWebViewRecoveryState()
 
 	m.cacheDirMu.Lock()
 	m.resolvedCacheDir = ""
@@ -197,11 +207,11 @@ func (m *Manager) ClearCache(baseDir string) error {
 	return nil
 }
 
-func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath string, launchGen uint64) error {
+func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath string, abortCh <-chan struct{}) error {
 	if m.IsActive() {
 		m.cleanupSessions()
 	}
-	if m.isLaunchStale(launchGen) {
+	if isAborted(abortCh) {
 		return nil
 	}
 
@@ -223,7 +233,7 @@ func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath s
 	return nil
 }
 
-func (m *Manager) launchWebViewMode(cfg Config, launchGen uint64) error {
+func (m *Manager) launchWebViewMode(cfg Config, abortCh <-chan struct{}) error {
 	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
 	if err != nil {
 		return fmt.Errorf("WebView2 缓存目录不可写: %w", err)
@@ -234,10 +244,10 @@ func (m *Manager) launchWebViewMode(cfg Config, launchGen uint64) error {
 		return nil
 	}
 
-	return m.startWebViewWindow(cfg, cacheRoot, sig, sig, launchGen)
+	return m.startWebViewWindow(cfg, cacheRoot, sig, sig, abortCh)
 }
 
-func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath string, launchGen uint64) error {
+func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath string, abortCh <-chan struct{}) error {
 	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
 	if err != nil {
 		return fmt.Errorf("App 模式缓存目录不可写: %w", err)
@@ -253,13 +263,13 @@ func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath strin
 		return nil
 	}
 
-	return m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, sig, launchGen)
+	return m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, sig, abortCh)
 }
 
-func (m *Manager) launchAutoMode(cfg Config, launchGen uint64) error {
+func (m *Manager) launchAutoMode(cfg Config, abortCh <-chan struct{}) error {
 	cacheRoot, err := m.resolveCacheRoot(cfg.BaseDir)
 	if err != nil {
-		if m.isLaunchStale(launchGen) {
+		if isAborted(abortCh) {
 			return nil
 		}
 		slog.Warn("缓存目录不可写，改用系统浏览器", "err", err)
@@ -272,26 +282,34 @@ func (m *Manager) launchAutoMode(cfg Config, launchGen uint64) error {
 	}
 
 	wvCarrier := domain.WebOpenModeAuto + "|" + domain.WebOpenModeWebView
-	if err := m.startWebViewWindow(cfg, cacheRoot, sig, wvCarrier, launchGen); err == nil {
+	err = m.startWebViewWindow(cfg, cacheRoot, sig, wvCarrier, abortCh)
+	if err == nil {
 		return nil
-	} else if !errors.Is(err, ErrWebView2Unavailable) {
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if !errors.Is(err, ErrWebView2Unavailable) {
 		slog.Warn("WebView2 启动失败，尝试降级", "err", err)
 	}
 
-	if m.isLaunchStale(launchGen) {
+	if isAborted(abortCh) {
 		return nil
 	}
 
 	if browserPath, dirName := browser.DetectChromium(); browserPath != "" {
 		appCarrier := domain.WebOpenModeAuto + "|" + buildAppSignature(browserPath, dirName)
-		if err := m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, appCarrier, launchGen); err == nil {
+		err = m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, appCarrier, abortCh)
+		if err == nil {
 			return nil
-		} else {
-			slog.Warn("App 模式启动失败，改用系统浏览器", "path", browserPath, "err", err)
 		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		slog.Warn("App 模式启动失败，改用系统浏览器", "path", browserPath, "err", err)
 	}
 
-	if m.isLaunchStale(launchGen) {
+	if isAborted(abortCh) {
 		return nil
 	}
 
@@ -307,42 +325,32 @@ func (m *Manager) launchSystemBrowser(cfg Config, carrier string) error {
 	return nil
 }
 
-func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, sig, carrier string, launchGen uint64) error {
-	if m.isLaunchStale(launchGen) {
-		return nil
-	}
-
-	finalURL, _, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
-	if err := m.launchWebView2(cfg, cacheRoot, finalURL, launchGen); err != nil {
-		m.cleanupWebView2()
-		if errors.Is(err, errLaunchAborted) {
-			return nil
-		}
-		return err
-	}
-
-	m.stateMu.Lock()
-	if m.isLaunchStale(launchGen) {
-		m.stateMu.Unlock()
-		m.cleanupWebView2()
-		return nil
-	}
-	m.activeSignature = sig
-	if m.setupGen == setupGen {
-		m.syncedLaunchKey = launchKey
-	}
-	m.stateMu.Unlock()
-	return nil
+func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, sig, carrier string, abortCh <-chan struct{}) error {
+	return m.startWindow(cfg, sig, carrier, abortCh, func(finalURL, _ string) error {
+		return m.launchWebView2(cfg, cacheRoot, finalURL, abortCh)
+	}, m.cleanupWebView2)
 }
 
-func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirName, sig, carrier string, launchGen uint64) error {
-	if m.isLaunchStale(launchGen) {
+func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirName, sig, carrier string, abortCh <-chan struct{}) error {
+	return m.startWindow(cfg, sig, carrier, abortCh, func(finalURL, appHostPort string) error {
+		return m.launchChromiumApp(cfg, cacheRoot, browserPath, dirName, finalURL, appHostPort, abortCh)
+	}, m.cleanupChromium)
+}
+
+func (m *Manager) startWindow(
+	cfg Config,
+	sig, carrier string,
+	abortCh <-chan struct{},
+	launch func(finalURL, appHostPort string) error,
+	cleanup func(),
+) error {
+	if isAborted(abortCh) {
 		return nil
 	}
 
 	finalURL, appHostPort, launchKey, setupGen := m.prepareLaunchURL(cfg, carrier)
-	if err := m.launchChromiumApp(cfg, cacheRoot, browserPath, dirName, finalURL, appHostPort, launchGen); err != nil {
-		m.cleanupChromium()
+	if err := launch(finalURL, appHostPort); err != nil {
+		cleanup()
 		if errors.Is(err, errLaunchAborted) {
 			return nil
 		}
@@ -350,9 +358,9 @@ func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirNam
 	}
 
 	m.stateMu.Lock()
-	if m.isLaunchStale(launchGen) {
+	if isAborted(abortCh) {
 		m.stateMu.Unlock()
-		m.cleanupChromium()
+		cleanup()
 		return nil
 	}
 	m.activeSignature = sig
@@ -447,8 +455,22 @@ func (m *Manager) cleanupSessions() {
 	m.setActiveSignature("")
 }
 
-func (m *Manager) isLaunchStale(launchGen uint64) bool {
-	return m.cleanupGen.Load() != launchGen
+func (m *Manager) currentAbortCh() <-chan struct{} {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	if m.abortCh == nil {
+		m.abortCh = make(chan struct{})
+	}
+	return m.abortCh
+}
+
+func isAborted(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *Manager) getActiveSignature() string {

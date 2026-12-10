@@ -3,6 +3,7 @@
 package webui
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,7 +24,7 @@ import (
 const (
 	appIconResourceID   = 1
 	webViewCacheDirName = "webview2"
-	webviewInitTimeout  = 12 * time.Second
+	webviewInitTimeout  = 30 * time.Second
 )
 
 var (
@@ -33,8 +34,13 @@ var (
 	wv2CacheCleaned atomic.Bool
 )
 
-func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchGen uint64) error {
-	if m.isLaunchStale(launchGen) {
+func resetWebViewRecoveryState() {
+	wv2Broken.Store(false)
+	wv2CacheCleaned.Store(false)
+}
+
+func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh <-chan struct{}) error {
+	if isAborted(abortCh) {
 		return errLaunchAborted
 	}
 	if !isWebView2Available() {
@@ -93,8 +99,10 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchG
 			},
 		})
 		if err != nil {
-			wv2Broken.Store(true)
-			cleanCorruptWebViewCache(userDataDir, err)
+			if !aborted.Load() && !isAborted(abortCh) {
+				wv2Broken.Store(true)
+				cleanCorruptWebViewCache(userDataDir, err)
+			}
 			select {
 			case initCh <- fmt.Errorf("WebView2 初始化失败: %w", err):
 			default:
@@ -106,7 +114,7 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchG
 		adapter = &webviewAdapter{w: w, hwnd: hwnd}
 
 		m.wvMu.Lock()
-		stale := m.isLaunchStale(launchGen)
+		stale := isAborted(abortCh)
 		if aborted.Load() || stale {
 			m.wvMu.Unlock()
 			if stale {
@@ -166,23 +174,29 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, launchG
 	case err := <-initCh:
 		return err
 
+	case <-abortCh:
+		m.abortPendingWebView(&aborted)
+		return errLaunchAborted
+
 	case <-initTimer.C:
-		m.wvMu.Lock()
-		aborted.Store(true)
-		wv2Broken.Store(true)
-		staleWV := m.wv
-		m.wv = nil
-		m.wvMu.Unlock()
+		m.abortPendingWebView(&aborted)
+		return fmt.Errorf("WebView2 启动超时 (%s): %w", webviewInitTimeout, context.DeadlineExceeded)
+	}
+}
 
-		if staleWV != nil {
-			if adapter, ok := staleWV.(*webviewAdapter); ok && adapter.hwnd != 0 {
-				m.hwnd.CompareAndSwap(adapter.hwnd, 0)
-				sys.HideWindow(adapter.hwnd)
-			}
-			staleWV.Destroy()
+func (m *Manager) abortPendingWebView(aborted *atomic.Bool) {
+	m.wvMu.Lock()
+	aborted.Store(true)
+	staleWV := m.wv
+	m.wv = nil
+	m.wvMu.Unlock()
+
+	if staleWV != nil {
+		if adapter, ok := staleWV.(*webviewAdapter); ok && adapter.hwnd != 0 {
+			m.hwnd.CompareAndSwap(adapter.hwnd, 0)
+			sys.HideWindow(adapter.hwnd)
 		}
-
-		return fmt.Errorf("WebView2 启动超时 (%s)", webviewInitTimeout)
+		staleWV.Destroy()
 	}
 }
 

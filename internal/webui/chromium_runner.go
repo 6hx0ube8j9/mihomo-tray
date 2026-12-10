@@ -3,6 +3,7 @@
 package webui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,7 +18,7 @@ import (
 const (
 	browserDiskCacheBytes    = "33554432"
 	wndClassChromiumPrefix   = "Chrome_WidgetWin"
-	chromiumInitTimeout      = 12 * time.Second
+	chromiumInitTimeout      = 30 * time.Second
 	defaultChromiumPrefsJSON = `{"translate":{"enabled":false},"credentials_enable_service":false,"profile":{"password_manager_enabled":false},"autofill":{"profile_enabled":false,"credit_card_enabled":false}}`
 )
 
@@ -31,20 +32,20 @@ var standardBrowserSuffixes = []string{
 	"brave", "vivaldi", "opera", "chromium",
 }
 
-func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, launchGen uint64) error {
+func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, abortCh <-chan struct{}) error {
 	if browserPath == "" || dataDirName == "" {
 		return ErrBrowserNotFound
 	}
-	if m.isLaunchStale(launchGen) {
+	if isAborted(abortCh) {
 		return errLaunchAborted
 	}
 
 	safeDebugPort := m.prepareDebugPort()
-	if m.tryAttachExistingWindow(safeDebugPort, appHostPort, launchGen) {
+	if m.tryAttachExistingWindow(safeDebugPort, appHostPort, abortCh) {
 		return nil
 	}
 
-	return m.startBrowserProcess(cfg, cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, launchGen)
+	return m.startBrowserProcess(cfg, cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, abortCh)
 }
 
 func (m *Manager) reloadChromium() error {
@@ -155,8 +156,8 @@ func (m *Manager) prepareDebugPort() string {
 	return m.debugPort
 }
 
-func (m *Manager) tryAttachExistingWindow(debugPort, appHostPort string, launchGen uint64) bool {
-	if m.isLaunchStale(launchGen) || sys.FindTCPListenerPID(debugPort) == 0 {
+func (m *Manager) tryAttachExistingWindow(debugPort, appHostPort string, abortCh <-chan struct{}) bool {
+	if isAborted(abortCh) || sys.FindTCPListenerPID(debugPort) == 0 {
 		return false
 	}
 
@@ -166,11 +167,11 @@ func (m *Manager) tryAttachExistingWindow(debugPort, appHostPort string, launchG
 	}
 	_ = activateCDPTarget(debugPort, targetID)
 
-	return m.waitForWindow(debugPort, appHostPort, targetTitle, m.isolatedPID.Load(), nil, launchGen) == nil
+	return m.waitForWindow(debugPort, appHostPort, targetTitle, m.isolatedPID.Load(), nil, abortCh) == nil
 }
 
-func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, debugPort, appHostPort string, launchGen uint64) error {
-	if m.isLaunchStale(launchGen) {
+func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, debugPort, appHostPort string, abortCh <-chan struct{}) error {
+	if isAborted(abortCh) {
 		return errLaunchAborted
 	}
 
@@ -199,7 +200,7 @@ func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDi
 		exitCh <- cmd.Wait()
 	}()
 
-	err := m.waitForWindow(debugPort, appHostPort, "", mainPID, exitCh, launchGen)
+	err := m.waitForWindow(debugPort, appHostPort, "", mainPID, exitCh, abortCh)
 	if err == nil {
 		return nil
 	}
@@ -227,7 +228,7 @@ func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDi
 	return err
 }
 
-func (m *Manager) waitForWindow(debugPort, appHostPort, targetTitle string, mainPID uint32, exitCh <-chan error, launchGen uint64) error {
+func (m *Manager) waitForWindow(debugPort, appHostPort, targetTitle string, mainPID uint32, exitCh <-chan error, abortCh <-chan struct{}) error {
 	browserPID := mainPID
 	pidResolved := false
 	var activatedTargetID string
@@ -240,6 +241,9 @@ func (m *Manager) waitForWindow(debugPort, appHostPort, targetTitle string, main
 
 	for {
 		select {
+		case <-abortCh:
+			return errLaunchAborted
+
 		case err, ok := <-exitCh:
 			if !ok {
 				exitCh = nil
@@ -251,10 +255,10 @@ func (m *Manager) waitForWindow(debugPort, appHostPort, targetTitle string, main
 			exitCh = nil
 
 		case <-timer.C:
-			return fmt.Errorf("等待浏览器窗口超时 (%s)", chromiumInitTimeout)
+			return fmt.Errorf("等待浏览器窗口超时 (%s): %w", chromiumInitTimeout, context.DeadlineExceeded)
 
 		case <-ticker.C:
-			if m.isLaunchStale(launchGen) {
+			if isAborted(abortCh) {
 				return errLaunchAborted
 			}
 
