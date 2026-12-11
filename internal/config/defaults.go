@@ -35,7 +35,7 @@ func applyGeneralDefaults(gen *domain.GeneralConfig, isTainted *bool) {
 		*isTainted = true
 	}
 
-	if normalizedLevel, ok := normalizeAppLogLevel(gen.AppLogLevel); ok {
+	if normalizedLevel, ok := normalizeLogLevel(gen.AppLogLevel); ok {
 		if gen.AppLogLevel != normalizedLevel {
 			gen.AppLogLevel = normalizedLevel
 			*isTainted = true
@@ -82,7 +82,7 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 		*isTainted = true
 	}
 
-	if normalizedLevel, ok := normalizeKernelLogLevel(kcfg.LogLevel); ok {
+	if normalizedLevel, ok := normalizeLogLevel(kcfg.LogLevel); ok {
 		if kcfg.LogLevel != normalizedLevel {
 			kcfg.LogLevel = normalizedLevel
 			*isTainted = true
@@ -264,35 +264,12 @@ func normalizeMode(mode string) (string, bool) {
 	}
 }
 
-func normalizeAppLogLevel(level string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "debug":
-		return "debug", true
-	case "info":
-		return "info", true
+func normalizeLogLevel(level string) (string, bool) {
+	switch l := strings.ToLower(strings.TrimSpace(level)); l {
+	case "debug", "info", "error", "silent":
+		return l, true
 	case "warn", "warning":
-		return "warn", true
-	case "error":
-		return "error", true
-	case "silent":
-		return "silent", true
-	default:
-		return "", false
-	}
-}
-
-func normalizeKernelLogLevel(level string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "debug":
-		return "debug", true
-	case "info":
-		return "info", true
-	case "warn", "warning":
-		return "warn", true
-	case "error":
-		return "error", true
-	case "silent":
-		return "silent", true
+		return "warning", true
 	default:
 		return "", false
 	}
