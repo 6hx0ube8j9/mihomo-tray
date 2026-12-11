@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -31,7 +30,6 @@ var (
 type Config struct {
 	APIAddr              string
 	Secret               string
-	ProxyPort            string
 	BaseDir              string
 	UIName               string
 	WebOpenMode          string
@@ -52,7 +50,6 @@ type webviewSession interface {
 type activeSession struct {
 	signature string
 	carrier   string
-	proxyPort string
 }
 
 type launchPlan struct {
@@ -78,11 +75,13 @@ type Manager struct {
 	wvMu  sync.RWMutex
 	wv    webviewSession
 	cache cacheStore
+	relay *proxyRelay
 }
 
-func NewManager() *Manager {
+func NewManager(proxyPortFn func() string) *Manager {
 	return &Manager{
 		abortCh: make(chan struct{}),
+		relay:   newProxyRelay(proxyPortFn),
 	}
 }
 
@@ -99,24 +98,12 @@ func (m *Manager) Launch(cfg Config, onReady func()) error {
 	return m.launchLocked(cfg, m.currentAbortCh())
 }
 
-func (m *Manager) Reload(cfg Config) error {
+func (m *Manager) Reload() error {
 	return m.runIfActive(func() error {
-		if m.isProxyStale(cfg) {
-			return m.relaunchLocked(cfg)
-		}
 		if wv := m.activeWebView(); wv != nil {
 			return wv.Reload()
 		}
 		return m.reloadChromium()
-	})
-}
-
-func (m *Manager) ReconcileProxy(cfg Config) error {
-	return m.runIfActive(func() error {
-		if !m.isProxyStale(cfg) {
-			return nil
-		}
-		return m.relaunchLocked(cfg)
 	})
 }
 
@@ -159,6 +146,7 @@ func (m *Manager) Cleanup() {
 	m.stateMu.Unlock()
 
 	m.cleanupSessions()
+	m.relay.close()
 }
 
 func (m *Manager) ClearCache(baseDir string) error {
@@ -209,15 +197,16 @@ func (m *Manager) relaunchLocked(cfg Config) error {
 	return m.launchLocked(cfg, m.currentAbortCh())
 }
 
-func (m *Manager) isProxyStale(cfg Config) bool {
-	return cfg.RemoteWebUI && m.sessionSnapshot().proxyPort != normalizeProxyPort(cfg.ProxyPort)
+func (m *Manager) proxyArgs() []string {
+	port, err := m.relay.ensurePort()
+	if err != nil {
+		slog.Warn("启动面板本地代理中继失败，回退直连当前代理端口", "err", err)
+		port = m.relay.upstreamPort()
+	}
+	return buildProxyArgs(port)
 }
 
 func (m *Manager) tryNavigateInPlace(cfg Config) bool {
-	if m.isProxyStale(cfg) {
-		return false
-	}
-
 	wv := m.activeWebView()
 	sig, carrier, ok := m.resolveInPlaceTarget(cfg, wv)
 	if !ok {
@@ -406,7 +395,7 @@ func (m *Manager) startWebViewWindow(cfg Config, cacheRoot, sig, carrier string,
 
 func (m *Manager) startChromiumWindow(cfg Config, cacheRoot, browserPath, dirName, sig, carrier string, abortCh <-chan struct{}) error {
 	return m.startWindow(cfg, sig, carrier, abortCh, func(finalURL, appHostPort string) error {
-		return m.launchChromiumApp(cfg, cacheRoot, browserPath, dirName, finalURL, appHostPort, abortCh)
+		return m.launchChromiumApp(cacheRoot, browserPath, dirName, finalURL, appHostPort, abortCh)
 	}, m.cleanupChromium)
 }
 
@@ -439,7 +428,6 @@ func (m *Manager) startWindow(
 	m.session = activeSession{
 		signature: sig,
 		carrier:   carrier,
-		proxyPort: normalizeProxyPort(cfg.ProxyPort),
 	}
 	if m.setupGen == plan.setupGen {
 		m.syncedLaunchKey = plan.launchKey
@@ -592,23 +580,4 @@ func buildAppSignature(browserPath, dataDir string) string {
 	cleanPath := strings.ToLower(filepath.Clean(strings.TrimSpace(browserPath)))
 	cleanDir := strings.ToLower(strings.TrimSpace(dataDir))
 	return fmt.Sprintf("%s|%s|%s", domain.WebOpenModeApp, cleanPath, cleanDir)
-}
-
-func normalizeProxyPort(proxyPort string) string {
-	p := strings.TrimSpace(proxyPort)
-	if p == "" || p == "0" {
-		return ""
-	}
-	return p
-}
-
-func buildProxyArgs(proxyPort string) []string {
-	p := normalizeProxyPort(proxyPort)
-	if p == "" {
-		return nil
-	}
-	return []string{
-		"--proxy-server=" + net.JoinHostPort(domain.LocalhostIP, p),
-		"--proxy-bypass-list=127.0.0.1;localhost;<local>",
-	}
 }
