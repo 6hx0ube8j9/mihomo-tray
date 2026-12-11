@@ -340,8 +340,8 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 	f.result.IsRemote = f.isRemote
 
 	if f.isRemote {
-		inputURL := strings.TrimSpace(f.sourceEdit.Text())
-		if !netutil.IsValidHTTPURL(inputURL) {
+		inputURL, ok := netutil.NormalizeHTTPURL(f.sourceEdit.Text())
+		if !ok {
 			f.sourceEdit.SetFocus()
 			runErrorDialog(dlg, f.title, "请输入有效的订阅链接")
 			return false
