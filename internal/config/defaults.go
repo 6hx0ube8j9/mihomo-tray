@@ -45,12 +45,13 @@ func applyGeneralDefaults(gen *domain.GeneralConfig, isTainted *bool) {
 		*isTainted = true
 	}
 
-	trimmedRemoteURL := strings.TrimSpace(gen.RemoteWebUIURL)
-	if !netutil.IsValidHTTPURL(trimmedRemoteURL) {
+	if normalizedURL, ok := netutil.NormalizeHTTPURL(gen.RemoteWebUIURL); ok {
+		if normalizedURL != gen.RemoteWebUIURL {
+			gen.RemoteWebUIURL = normalizedURL
+			*isTainted = true
+		}
+	} else {
 		gen.RemoteWebUIURL = domain.DefaultRemoteWebUIURL
-		*isTainted = true
-	} else if trimmedRemoteURL != gen.RemoteWebUIURL {
-		gen.RemoteWebUIURL = trimmedRemoteURL
 		*isTainted = true
 	}
 }
@@ -179,6 +180,9 @@ func sanitizeProfileItem(item *domain.ProfileItem, tainted *bool) {
 		*tainted = true
 		return
 	}
+	if normalizedURL, ok := netutil.NormalizeHTTPURL(trimmedURL); ok {
+		trimmedURL = normalizedURL
+	}
 	if trimmedURL != item.Remote.URL {
 		item.Remote.URL = trimmedURL
 		*tainted = true
@@ -202,7 +206,8 @@ func sanitizePort(port *int, field string, defPort int, tainted *bool) {
 
 func sanitizeGeoURL(val *string, field, def string, tainted *bool) {
 	trimmed := strings.TrimSpace(*val)
-	if trimmed == "" || !netutil.IsValidHTTPURL(trimmed) {
+	normalized, ok := netutil.NormalizeHTTPURL(trimmed)
+	if !ok {
 		if trimmed != "" {
 			slog.Warn("配置项非法，已恢复默认", "field", field, "value", trimmed)
 		}
@@ -210,8 +215,8 @@ func sanitizeGeoURL(val *string, field, def string, tainted *bool) {
 		*tainted = true
 		return
 	}
-	if trimmed != *val {
-		*val = trimmed
+	if normalized != *val {
+		*val = normalized
 		*tainted = true
 	}
 }
@@ -261,7 +266,7 @@ func normalizeKernelLogLevel(level string) (string, bool) {
 	case "info":
 		return "info", true
 	case "warn", "warning":
-		return "warning", true
+		return "warn", true
 	case "error":
 		return "error", true
 	case "silent":
