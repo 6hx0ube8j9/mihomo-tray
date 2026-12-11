@@ -50,11 +50,20 @@ func IsValidHostPort(addr string) bool {
 }
 
 func IsPublicAddress(addr string) bool {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return true
+	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
 	}
-	return host == "0.0.0.0" || host == "::" || host == "[::]" || host == ""
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
 }
 
 func GetFreePort(host string) (string, error) {
