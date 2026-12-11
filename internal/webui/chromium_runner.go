@@ -32,7 +32,7 @@ var standardBrowserSuffixes = []string{
 	"brave", "vivaldi", "opera", "chromium",
 }
 
-func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, abortCh <-chan struct{}) error {
+func (m *Manager) launchChromiumApp(cacheRoot, browserPath, dataDirName, finalURL, appHostPort string, abortCh <-chan struct{}) error {
 	if browserPath == "" || dataDirName == "" {
 		return ErrBrowserNotFound
 	}
@@ -45,7 +45,7 @@ func (m *Manager) launchChromiumApp(cfg Config, cacheRoot, browserPath, dataDirN
 		return nil
 	}
 
-	return m.startBrowserProcess(cfg, cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, abortCh)
+	return m.startBrowserProcess(cacheRoot, browserPath, dataDirName, finalURL, safeDebugPort, appHostPort, abortCh)
 }
 
 func (m *Manager) activeChromiumDebugPort() string {
@@ -186,7 +186,7 @@ func (m *Manager) tryAttachExistingWindow(debugPort, appHostPort string, abortCh
 	return m.waitForWindow(debugPort, appHostPort, targetTitle, m.isolatedPID.Load(), nil, abortCh) == nil
 }
 
-func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDirName, finalURL, debugPort, appHostPort string, abortCh <-chan struct{}) error {
+func (m *Manager) startBrowserProcess(cacheRoot, browserPath, dataDirName, finalURL, debugPort, appHostPort string, abortCh <-chan struct{}) error {
 	if isAborted(abortCh) {
 		return errLaunchAborted
 	}
@@ -198,7 +198,7 @@ func (m *Manager) startBrowserProcess(cfg Config, cacheRoot, browserPath, dataDi
 	seedChromiumPreferences(userDataDir)
 
 	exeName := filepath.Base(browserPath)
-	args := buildBrowserArgs(cfg, userDataDir, finalURL, debugPort)
+	args := buildBrowserArgs(userDataDir, finalURL, debugPort, m.proxyArgs())
 	cmd := exec.Command(browserPath, args...)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动浏览器进程失败: %w", err)
@@ -405,7 +405,7 @@ func seedChromiumPreferences(userDataDir string) {
 	}
 }
 
-func buildBrowserArgs(cfg Config, userDataDir, finalURL, debugPort string) []string {
+func buildBrowserArgs(userDataDir, finalURL, debugPort string, proxyArgs []string) []string {
 	winW, winH, winX, winY := calculateWindowBounds()
 
 	args := []string{
@@ -423,8 +423,7 @@ func buildBrowserArgs(cfg Config, userDataDir, finalURL, debugPort string) []str
 		"--disk-cache-size=" + browserDiskCacheBytes,
 	}
 
-	args = append(args, buildProxyArgs(cfg.ProxyPort)...)
-	return args
+	return append(args, proxyArgs...)
 }
 
 func isStandardBrowserWindow(title string) bool {
