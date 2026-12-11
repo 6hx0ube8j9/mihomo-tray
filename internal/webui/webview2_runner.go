@@ -4,7 +4,6 @@ package webui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,14 +22,12 @@ import (
 )
 
 const (
-	appIconResourceID         = 1
-	webViewCacheDirName       = "webview2"
-	webviewInitTimeout        = 30 * time.Second
-	webviewCloseWaitTimeout   = 2 * time.Second
-	webviewStateRetryTimeout  = 4 * time.Second
-	webviewStateRetryInterval = 200 * time.Millisecond
+	appIconResourceID       = 1
+	webViewCacheDirName     = "webview2"
+	webviewInitTimeout      = 30 * time.Second
+	webviewCloseWaitTimeout = 2 * time.Second
 
-	hresultInvalidState = 0x8007139F // ERROR_INVALID_STATE (旧进程尚未释放目录或启动参数冲突)
+	hresultInvalidState = 0x8007139F // ERROR_INVALID_STATE
 	hresultFileCorrupt  = 0x80070570 // ERROR_FILE_CORRUPT
 	hresultCRC          = 0x80070017 // ERROR_CRC
 )
@@ -63,6 +60,7 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 		return fmt.Errorf("创建 WebView2 缓存目录失败: %w", err)
 	}
 
+	additionalArgs := strings.Join(m.proxyArgs(), " ")
 	initCh := make(chan error, 1)
 	var aborted atomic.Bool
 
@@ -94,9 +92,8 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 		}()
 
 		winW, winH := calculateWindowSize()
-		additionalArgs := strings.Join(buildProxyArgs(cfg.ProxyPort), " ")
 
-		w, err := createWebViewWithRetry(webview2.WebViewOptions{
+		w, err := webview2.NewWithOptionsErr(webview2.WebViewOptions{
 			AutoFocus:                  true,
 			DataPath:                   userDataDir,
 			AdditionalBrowserArguments: additionalArgs,
@@ -108,15 +105,8 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 				Center:   true,
 				DarkMode: cfg.IsDark,
 			},
-		}, &aborted, abortCh)
+		})
 		if err != nil {
-			if errors.Is(err, errLaunchAborted) {
-				select {
-				case initCh <- errLaunchAborted:
-				default:
-				}
-				return
-			}
 			if !aborted.Load() && !isAborted(abortCh) && !isInvalidStateError(err) {
 				wv2Broken.Store(true)
 				cleanCorruptWebViewCache(userDataDir, err)
@@ -199,27 +189,6 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 	case <-initTimer.C:
 		m.abortPendingWebView(&aborted)
 		return fmt.Errorf("WebView2 启动超时 (%s): %w", webviewInitTimeout, context.DeadlineExceeded)
-	}
-}
-
-func createWebViewWithRetry(opts webview2.WebViewOptions, aborted *atomic.Bool, abortCh <-chan struct{}) (webview2.WebView, error) {
-	deadline := time.Now().Add(webviewStateRetryTimeout)
-	for {
-		w, err := webview2.NewWithOptionsErr(opts)
-		if err == nil || !isInvalidStateError(err) {
-			return w, err
-		}
-		if aborted.Load() || isAborted(abortCh) || time.Now().After(deadline) {
-			return nil, err
-		}
-
-		timer := time.NewTimer(webviewStateRetryInterval)
-		select {
-		case <-abortCh:
-			timer.Stop()
-			return nil, errLaunchAborted
-		case <-timer.C:
-		}
 	}
 }
 
