@@ -25,6 +25,7 @@ const (
 	dispEException  = 0x80020009
 
 	vtblUnknownRelease        = 2
+	vtblUnknownQueryInterface = 0
 	vtblDispatchGetIDsOfNames = 5
 	vtblDispatchInvoke        = 6
 
@@ -134,6 +135,20 @@ func coTaskMemFree(ptr unsafe.Pointer) {
 
 func (o *comObject) method(index uintptr) uintptr {
 	return *(*uintptr)(unsafe.Add(unsafe.Pointer(o.vtbl), index*unsafe.Sizeof(uintptr(0))))
+}
+
+func (o *comObject) queryInterface(iid *windows.GUID) (*comObject, error) {
+	var target *comObject
+	hr, _, _ := syscall.SyscallN(
+		o.method(vtblUnknownQueryInterface),
+		uintptr(unsafe.Pointer(o)),
+		uintptr(unsafe.Pointer(iid)),
+		uintptr(unsafe.Pointer(&target)),
+	)
+	if int32(hr) < 0 || target == nil {
+		return nil, &comError{hr: uint32(hr)}
+	}
+	return target, nil
 }
 
 func (o *comObject) release() {
