@@ -214,14 +214,16 @@ func (f *controllerEditorForm) selectedMode() string {
 func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 	addr := strings.TrimSpace(f.addrEdit.Text())
 	secret := strings.TrimSpace(f.secretEdit.Text())
-	rURL := strings.TrimSpace(f.remoteURLEdit.Text())
+	rawURL := strings.TrimSpace(f.remoteURLEdit.Text())
 	mode := f.selectedMode()
 	isCustom := f.customBrowserCheck.Checked()
 	cPath := fsutil.ToPortablePath(f.pathEdit.Text(), f.baseDir)
 
-	if !f.onlineCheck.Checked() && rURL == "" {
-		rURL = domain.DefaultRemoteWebUIURL
+	if !f.onlineCheck.Checked() && rawURL == "" {
+		rawURL = domain.DefaultRemoteWebUIURL
 	}
+
+	rURL, urlOK := netutil.NormalizeHTTPURL(rawURL)
 
 	fail := func(target *walk.LineEdit, msg string) bool {
 		if target != nil {
@@ -238,7 +240,7 @@ func (f *controllerEditorForm) onAccept(dlg *walk.Dialog) bool {
 		return fail(f.secretEdit, "外网监听时密码不能为空")
 	case secret != "" && !domain.IsValidSecret(secret):
 		return fail(f.secretEdit, "密码包含非法字符")
-	case !netutil.IsValidHTTPURL(rURL):
+	case !urlOK:
 		return fail(f.remoteURLEdit, "在线面板地址无效")
 	}
 
