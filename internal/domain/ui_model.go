@@ -67,6 +67,7 @@ const (
 	// 系统与生命周期
 	ActionOpenBaseDir      = "OpenBaseDir"
 	ActionOpenAppConfig    = "OpenAppConfig"
+	ActionCreateDesktopShortcut = "CreateDesktopShortcut"
 	ActionToggleAutoStart  = "ToggleAutoStart"
 	ActionToggleRunAsAdmin = "ToggleRunAsAdmin"
 	ActionReloadConfig     = "ReloadConfig"
