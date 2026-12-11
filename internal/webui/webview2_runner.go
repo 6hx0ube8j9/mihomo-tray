@@ -4,6 +4,7 @@ package webui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -22,9 +23,16 @@ import (
 )
 
 const (
-	appIconResourceID   = 1
-	webViewCacheDirName = "webview2"
-	webviewInitTimeout  = 30 * time.Second
+	appIconResourceID         = 1
+	webViewCacheDirName       = "webview2"
+	webviewInitTimeout        = 30 * time.Second
+	webviewCloseWaitTimeout   = 2 * time.Second
+	webviewStateRetryTimeout  = 4 * time.Second
+	webviewStateRetryInterval = 200 * time.Millisecond
+
+	hresultInvalidState = 0x8007139F // ERROR_INVALID_STATE (旧进程尚未释放目录或启动参数冲突)
+	hresultFileCorrupt  = 0x80070570 // ERROR_FILE_CORRUPT
+	hresultCRC          = 0x80070017 // ERROR_CRC
 )
 
 var (
@@ -59,6 +67,9 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 	var aborted atomic.Bool
 
 	go func() {
+		done := make(chan struct{})
+		defer close(done)
+
 		var adapter *webviewAdapter
 		var hwnd uintptr
 
@@ -85,7 +96,7 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 		winW, winH := calculateWindowSize()
 		additionalArgs := strings.Join(buildProxyArgs(cfg.ProxyPort), " ")
 
-		w, err := webview2.NewWithOptionsErr(webview2.WebViewOptions{
+		w, err := createWebViewWithRetry(webview2.WebViewOptions{
 			AutoFocus:                  true,
 			DataPath:                   userDataDir,
 			AdditionalBrowserArguments: additionalArgs,
@@ -97,9 +108,16 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 				Center:   true,
 				DarkMode: cfg.IsDark,
 			},
-		})
+		}, &aborted, abortCh)
 		if err != nil {
-			if !aborted.Load() && !isAborted(abortCh) {
+			if errors.Is(err, errLaunchAborted) {
+				select {
+				case initCh <- errLaunchAborted:
+				default:
+				}
+				return
+			}
+			if !aborted.Load() && !isAborted(abortCh) && !isInvalidStateError(err) {
 				wv2Broken.Store(true)
 				cleanCorruptWebViewCache(userDataDir, err)
 			}
@@ -111,7 +129,7 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 		}
 
 		hwnd = uintptr(w.Window())
-		adapter = &webviewAdapter{w: w, hwnd: hwnd}
+		adapter = &webviewAdapter{w: w, hwnd: hwnd, done: done}
 
 		m.wvMu.Lock()
 		stale := isAborted(abortCh)
@@ -184,6 +202,27 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 	}
 }
 
+func createWebViewWithRetry(opts webview2.WebViewOptions, aborted *atomic.Bool, abortCh <-chan struct{}) (webview2.WebView, error) {
+	deadline := time.Now().Add(webviewStateRetryTimeout)
+	for {
+		w, err := webview2.NewWithOptionsErr(opts)
+		if err == nil || !isInvalidStateError(err) {
+			return w, err
+		}
+		if aborted.Load() || isAborted(abortCh) || time.Now().After(deadline) {
+			return nil, err
+		}
+
+		timer := time.NewTimer(webviewStateRetryInterval)
+		select {
+		case <-abortCh:
+			timer.Stop()
+			return nil, errLaunchAborted
+		case <-timer.C:
+		}
+	}
+}
+
 func (m *Manager) abortPendingWebView(aborted *atomic.Bool) {
 	m.wvMu.Lock()
 	aborted.Store(true)
@@ -209,15 +248,27 @@ func (m *Manager) cleanupWebView2() {
 	if wv == nil {
 		return
 	}
-	if adapter, ok := wv.(*webviewAdapter); ok && adapter.hwnd != 0 {
+	adapter, ok := wv.(*webviewAdapter)
+	if ok && adapter.hwnd != 0 {
 		m.hwnd.CompareAndSwap(adapter.hwnd, 0)
 	}
 	wv.Destroy()
+
+	if ok && adapter.done != nil {
+		timer := time.NewTimer(webviewCloseWaitTimeout)
+		defer timer.Stop()
+		select {
+		case <-adapter.done:
+		case <-timer.C:
+			slog.Warn("等待 WebView2 窗口关闭超时")
+		}
+	}
 }
 
 type webviewAdapter struct {
 	w         webview2.WebView
 	hwnd      uintptr
+	done      chan struct{}
 	destroyed atomic.Bool
 }
 
@@ -292,15 +343,18 @@ func cleanCorruptWebViewCache(userDataDir string, initErr error) {
 	_ = os.RemoveAll(cleanDir)
 }
 
+func isInvalidStateError(err error) bool {
+	code, ok := webview2.HRESULTCode(err)
+	return ok && code == hresultInvalidState
+}
+
 func isCorruptCacheError(err error) bool {
 	code, ok := webview2.HRESULTCode(err)
 	if !ok {
 		return false
 	}
 	switch code {
-	case 0x8007139F, // ERROR_INVALID_STATE
-		0x80070570, // ERROR_FILE_CORRUPT
-		0x80070017: // ERROR_CRC
+	case hresultFileCorrupt, hresultCRC:
 		return true
 	default:
 		return false
