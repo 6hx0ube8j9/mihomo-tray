@@ -362,7 +362,7 @@ func (f *profileInfoEditorForm) onAccept(dlg *walk.Dialog) bool {
 func validateLocalPath(raw string) (string, string) {
 	resolved := fsutil.ResolvePath(raw, "")
 	if resolved == "" {
-		return "", "请选择本地配置文件"
+		return "", "请设置本地配置文件"
 	}
 	switch strings.ToLower(filepath.Ext(resolved)) {
 	case ".url", ".lnk", ".website":
