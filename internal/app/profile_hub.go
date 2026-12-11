@@ -15,6 +15,7 @@ import (
 	"mihomo-tray/internal/core"
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/fsutil"
+	"mihomo-tray/internal/netutil"
 	"mihomo-tray/internal/state"
 )
 
@@ -180,9 +181,13 @@ func (h *ProfileHub) ImportLocal(displayName, sourcePath string) (targetRelPath 
 }
 
 func (h *ProfileHub) AddRemote(ctx context.Context, rawName, url string, autoUpdate bool, interval int) (targetRelPath string, err error) {
-	cleanURL := strings.TrimSpace(url)
-	if cleanURL == "" {
+	trimmedURL := strings.TrimSpace(url)
+	if trimmedURL == "" {
 		return "", errProfileURLEmpty
+	}
+	cleanURL, ok := netutil.NormalizeHTTPURL(trimmedURL)
+	if !ok {
+		return "", errors.New("无效的订阅链接")
 	}
 
 	safeName, targetRelPath, err := h.cfg.AllocateRemoteProfilePath(rawName)
@@ -316,9 +321,13 @@ dispatchLoop:
 }
 
 func (h *ProfileHub) EditRemote(ctx context.Context, oldPath, newName, newURL string, newAutoUpdate bool, newInterval int) (urlChanged bool, err error) {
-	cleanURL := strings.TrimSpace(newURL)
-	if cleanURL == "" {
+	trimmedURL := strings.TrimSpace(newURL)
+	if trimmedURL == "" {
 		return false, errProfileURLEmpty
+	}
+	cleanURL, ok := netutil.NormalizeHTTPURL(trimmedURL)
+	if !ok {
+		return false, errors.New("无效的订阅链接")
 	}
 
 	if !h.tryAcquireLock(oldPath) {
