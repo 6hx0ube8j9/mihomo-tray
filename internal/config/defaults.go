@@ -106,7 +106,7 @@ func applyKernelDefaults(kcfg *domain.KernelConfig, isTainted *bool) {
 
 	setIfEmpty(&kcfg.ExternalUI, domain.DefaultExternalUI, isTainted)
 	setIfEmpty(&kcfg.ExternalUIName, domain.DefaultExternalUIName, isTainted)
-	sanitizeTrimmedString(&kcfg.ExternalUIURL, isTainted)
+	sanitizeOptionalURL(&kcfg.ExternalUIURL, "external-ui-url", domain.DefaultExternalUIURL, isTainted)
 
 	if kcfg.ExternalControllerCors.AllowOrigins == nil {
 		kcfg.ExternalControllerCors.AllowOrigins = slices.Clone(domain.DefaultAllowOrigins)
@@ -211,6 +211,28 @@ func sanitizeGeoURL(val *string, field, def string, tainted *bool) {
 		if trimmed != "" {
 			slog.Warn("配置项非法，已恢复默认", "field", field, "value", trimmed)
 		}
+		*val = def
+		*tainted = true
+		return
+	}
+	if normalized != *val {
+		*val = normalized
+		*tainted = true
+	}
+}
+
+func sanitizeOptionalURL(val *string, field, def string, tainted *bool) {
+	trimmed := strings.TrimSpace(*val)
+	if trimmed == "" {
+		if *val != "" {
+			*val = ""
+			*tainted = true
+		}
+		return
+	}
+	normalized, ok := netutil.NormalizeHTTPURL(trimmed)
+	if !ok {
+		slog.Warn("配置项非法，已恢复默认", "field", field, "value", trimmed)
 		*val = def
 		*tainted = true
 		return
