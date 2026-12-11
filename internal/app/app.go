@@ -55,11 +55,14 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	kernel := core.NewKernelManager(cm.BaseDir(), api)
 
 	app := &Application{
-		Cfg:             cm,
-		State:           st,
-		Kernel:          kernel,
-		API:             api,
-		WebUI:           webui.NewManager(),
+		Cfg:    cm,
+		State:  st,
+		Kernel: kernel,
+		API:    api,
+		WebUI: webui.NewManager(func() string {
+			port, _ := cm.GetConfig().EffectiveSystemProxyPortStr()
+			return port
+		}),
 		kernelEventCh:   make(chan core.KernelEvent, 10),
 		tunEventCh:      make(chan struct{}, 1),
 		proxyStatusCh:   make(chan sys.ProxyStatus, 5),
@@ -218,11 +221,8 @@ func (a *Application) eventLoop(ctx context.Context) {
 			})
 		}
 
-		if res.PortChanged {
-			if a.Cfg.GetConfig().General.SystemProxy {
-				a.ProxyGuard.Sync()
-			}
-			a.WebUIService.ReconcileProxyIfActive()
+		if res.PortChanged && a.Cfg.GetConfig().General.SystemProxy {
+			a.ProxyGuard.Sync()
 		}
 
 		if res.Changed || res.TunRollback {
