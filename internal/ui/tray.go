@@ -281,6 +281,9 @@ func (t *tray) buildMenuSkeleton() {
 	t.addActionTo(moreMenu, fmt.Sprintf("打开程序配置 (%s)", domain.AppConfigName), func() {
 		t.engine.sendTrayCommand(domain.ActionOpenAppConfig, "")
 	})
+    t.addActionTo(moreMenu, "创建桌面快捷方式", func() {
+		t.engine.sendTrayCommand(domain.ActionCreateDesktopShortcut, "")
+	})
 	t.addSeparatorTo(moreMenu)
 	t.addActionTo(moreMenu, "复制接口访问密码", func() {
 		t.engine.sendTrayCommand(domain.ActionCopyWebUIPassword, "")
