@@ -85,6 +85,22 @@ func (a *Application) handleOpenAppConfig(ctx context.Context, _ domain.UIComman
 	})
 }
 
+func (a *Application) handleCreateDesktopShortcut(ctx context.Context, _ domain.UICommand) {
+	go func() {
+		if a.ui == nil {
+			return
+		}
+
+		if !a.ui.ShowConfirm(actionOriginFrom(ctx), "桌面快捷方式", "确定要创建桌面快捷方式吗？") {
+			return
+		}
+
+		if err := sys.CreateDesktopShortcut(domain.AppName, a.Cfg.ExePath(), a.Cfg.BaseDir()); err != nil {
+			a.notifyError(ctx, "桌面快捷方式", err)
+		}
+	}()
+}
+
 func (a *Application) handleToggleAutoStart(ctx context.Context, cmd domain.UICommand) {
 	enable := cmd.Payload == "true"
 	if sys.IsAdmin() {
