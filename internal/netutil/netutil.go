@@ -74,19 +74,113 @@ func GetFreePort(host string) (string, error) {
 }
 
 func IsValidHTTPURL(rawURL string) bool {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
+	trimmed := strings.TrimSpace(rawURL)
+	if !hasHTTPPrefix(trimmed) {
 		return false
 	}
-	u, err := url.ParseRequestURI(rawURL)
-	if err != nil {
+	_, ok := NormalizeHTTPURL(trimmed)
+	return ok
+}
+
+func NormalizeHTTPURL(rawURL string) (string, bool) {
+	raw := strings.TrimSpace(rawURL)
+	if raw == "" || strings.HasPrefix(raw, "//") || hasControlOrSpace(raw) {
+		return "", false
+	}
+
+	candidate, hasScheme, ok := prepareHTTPURL(raw)
+	if !ok {
+		return "", false
+	}
+
+	u, err := url.Parse(candidate)
+	if err != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") {
+		return "", false
+	}
+
+	hostname := u.Hostname()
+	if hostname == "" {
+		return "", false
+	}
+
+	if portStr := u.Port(); portStr != "" {
+		port, err := ParseAndValidatePort(portStr)
+		if err != nil || port == 0 {
+			return "", false
+		}
+	}
+
+	if !hasScheme {
+		if u.User != nil || !isValidImplicitHost(hostname) {
+			return "", false
+		}
+		if isLocalOrPrivateHost(hostname) {
+			return "http://" + raw, true
+		}
+		return "https://" + raw, true
+	}
+
+	return candidate, true
+}
+
+func hasHTTPPrefix(s string) bool {
+	if len(s) >= 7 && strings.EqualFold(s[:7], "http://") {
+		return true
+	}
+	return len(s) >= 8 && strings.EqualFold(s[:8], "https://")
+}
+
+func hasControlOrSpace(s string) bool {
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func prepareHTTPURL(raw string) (candidate string, hasScheme bool, ok bool) {
+	head := raw
+	if idx := strings.IndexAny(raw, "/?#"); idx >= 0 {
+		head = raw[:idx]
+	}
+
+	if colon := strings.IndexByte(head, ':'); colon >= 0 {
+		if strings.HasPrefix(raw[colon:], "://") {
+			scheme := strings.ToLower(raw[:colon])
+			if scheme != "http" && scheme != "https" {
+				return "", false, false
+			}
+			return scheme + raw[colon:], true, true
+		}
+		if !strings.HasPrefix(head, "[") {
+			port, err := ParseAndValidatePort(head[colon+1:])
+			if err != nil || port == 0 {
+				return "", false, false
+			}
+		}
+	}
+
+	return "http://" + raw, false, true
+}
+
+func isValidImplicitHost(hostname string) bool {
+	if strings.EqualFold(hostname, "localhost") || net.ParseIP(hostname) != nil {
+		return true
+	}
+	return strings.Contains(hostname, ".") &&
+		!strings.HasPrefix(hostname, ".") &&
+		!strings.HasSuffix(hostname, ".") &&
+		!strings.Contains(hostname, "..")
+}
+
+func isLocalOrPrivateHost(hostname string) bool {
+	if strings.EqualFold(hostname, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(hostname)
+	if ip == nil {
 		return false
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return false
-	}
-	if u.Host == "" {
-		return false
-	}
-	return true
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }
