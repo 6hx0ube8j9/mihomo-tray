@@ -14,6 +14,7 @@ import (
 
 	"mihomo-tray/internal/domain"
 	"mihomo-tray/internal/fsutil"
+	"mihomo-tray/internal/netutil"
 )
 
 // debugLogFullURL controls whether to emit DEBUG logs with full unredacted subscription URLs.
@@ -106,7 +107,11 @@ func shouldFallbackToDirect(ctx context.Context, err error) bool {
 }
 
 func (m *Manager) FetchRemoteProfile(ctx context.Context, targetRelPath, subURL, proxyPort string) (*FetchResult, error) {
-	subURL = strings.TrimSpace(subURL)
+	normalizedURL, ok := netutil.NormalizeHTTPURL(subURL)
+	if !ok {
+		return nil, &nonFallbackError{err: errors.New("无效的订阅链接")}
+	}
+	subURL = normalizedURL
 	proxyPort = strings.TrimSpace(proxyPort)
 
 	if proxyPort != "" {
