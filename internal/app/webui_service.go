@@ -53,12 +53,10 @@ func (s *WebUIService) Open(forceSync func(), onReady func()) error {
 func (s *WebUIService) buildConfig() webui.Config {
 	cfg := s.cfg.GetConfig()
 	ctrl := cfg.ControllerSettings()
-	proxyPort, _ := cfg.EffectiveSystemProxyPortStr()
 
 	return webui.Config{
 		APIAddr:              ctrl.Addr,
 		Secret:               ctrl.Secret,
-		ProxyPort:            proxyPort,
 		BaseDir:              s.cfg.BaseDir(),
 		UIName:               cfg.Config.ExternalUIName,
 		WebOpenMode:          ctrl.WebOpenMode,
@@ -82,17 +80,6 @@ func (s *WebUIService) SyncIfActive(forceSync func()) {
 		return
 	}
 	s.schedulePending(webUIPendingSync, forceSync)
-}
-
-func (s *WebUIService) ReconcileProxyIfActive() {
-	if s.st.IsExiting() || s.st.GetPhase() != state.PhaseRunning || !s.coreMgr.IsActive() {
-		return
-	}
-	s.runAsync(func() {
-		if err := s.coreMgr.ReconcileProxy(s.buildConfig()); err != nil && !s.st.IsExiting() {
-			slog.Warn("同步 Web 面板代理失败", "err", err)
-		}
-	})
 }
 
 func (s *WebUIService) OnKernelReady() {
@@ -145,7 +132,7 @@ func (s *WebUIService) schedulePending(action webUIPendingAction, forceSync func
 	s.pendingMu.Unlock()
 }
 
-func (s *WebUIService) runAsync(fn func()) {
+func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -157,15 +144,9 @@ func (s *WebUIService) runAsync(fn func()) {
 			return
 		}
 
-		fn()
-	}()
-}
-
-func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func()) {
-	s.runAsync(func() {
 		switch action {
 		case webUIPendingReload:
-			if err := s.coreMgr.Reload(s.buildConfig()); err != nil {
+			if err := s.coreMgr.Reload(); err != nil {
 				slog.Warn("刷新 Web 面板失败", "err", err)
 			}
 		case webUIPendingSync:
@@ -176,7 +157,7 @@ func (s *WebUIService) executeAsync(action webUIPendingAction, forceSync func())
 				slog.Warn("同步 Web 面板失败", "err", err)
 			}
 		}
-	})
+	}()
 }
 
 func (s *WebUIService) IsActive() bool {
