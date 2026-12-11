@@ -39,7 +39,7 @@ var (
 
 func CreateDesktopShortcut(name, targetPath, workDir string) error {
 	name = strings.TrimSpace(name)
-	if strings.HasSuffix(strings.ToLower(name), ".lnk") {
+	if len(name) >= 4 && strings.EqualFold(name[len(name)-4:], ".lnk") {
 		name = strings.TrimSpace(name[:len(name)-4])
 	}
 	targetPath = strings.TrimSpace(targetPath)
