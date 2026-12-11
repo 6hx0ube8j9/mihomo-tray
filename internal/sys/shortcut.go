@@ -54,7 +54,7 @@ func CreateDesktopShortcut(name, targetPath, workDir string) error {
 
 	desktopDir, err := windows.KnownFolderPath(windows.FOLDERID_Desktop, windows.KF_FLAG_DEFAULT)
 	if err != nil {
-		return fmt.Errorf("获取桌面目录失败: %w", err)
+		return fmt.Errorf("无法获取桌面目录: %w", err)
 	}
 
 	linkPath := filepath.Join(desktopDir, name+".lnk")
@@ -85,7 +85,7 @@ func CreateDesktopShortcut(name, targetPath, workDir string) error {
 
 		return callCOMUTF16Arg(pf, vtblPersistFileSave, linkPath, 1) // fRemember = TRUE
 	}); err != nil {
-		return fmt.Errorf("写入桌面快捷方式失败: %w", err)
+		return fmt.Errorf("无法创建桌面快捷方式: %w", err)
 	}
 	return nil
 }
