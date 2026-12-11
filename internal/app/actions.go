@@ -185,6 +185,8 @@ func (a *Application) handleUICommand(ctx context.Context, cmd domain.UICommand)
 		a.handleOpenBaseDir(ctx, cmd)
 	case domain.ActionOpenAppConfig:
 		a.handleOpenAppConfig(ctx, cmd)
+    case domain.ActionCreateDesktopShortcut:
+		a.handleCreateDesktopShortcut(ctx, cmd)
 	case domain.ActionToggleAutoStart:
 		a.handleToggleAutoStart(ctx, cmd)
 	case domain.ActionToggleRunAsAdmin:
