@@ -77,9 +77,7 @@ func ValidateProfileStatic(sourceYAML []byte) error {
 		return &ConfigError{Msg: "配置文件内容为空"}
 	}
 
-	pIdx, _ := findKey(rootMap, "proxies")
-	ppIdx, _ := findKey(rootMap, "proxy-providers")
-	if pIdx < 0 && ppIdx < 0 {
+	if findKey(rootMap, "proxies") == nil && findKey(rootMap, "proxy-providers") == nil {
 		return &ConfigError{Msg: "配置文件缺少 proxies 或 proxy-providers 字段"}
 	}
 
@@ -103,12 +101,16 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 
 	putTop := func(key string, val any) {
 		deleteKeys(rootMap, key)
-		k := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
-		var newVal yaml.Node
-		if err := newVal.Encode(val); err != nil {
-			return
+		k, v := encodeKV(key, val)
+		topNodes = append(topNodes, k, v)
+	}
+
+	putPort := func(key string, port int) {
+		if port > 0 {
+			putTop(key, port)
+		} else {
+			deleteKeys(rootMap, key)
 		}
-		topNodes = append(topNodes, k, &newVal)
 	}
 
 	if cfg.Config.Mode != "" {
@@ -128,31 +130,17 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 		putTop("geox-url", geoxNode)
 	}
 
-	if cfg.Config.MixedPort > 0 {
-		putTop("mixed-port", cfg.Config.MixedPort)
-	} else {
-		deleteKeys(rootMap, "mixed-port")
-	}
-
-	if cfg.Config.Port > 0 {
-		putTop("port", cfg.Config.Port)
-	} else {
-		deleteKeys(rootMap, "port")
-	}
-
-	if cfg.Config.SocksPort > 0 {
-		putTop("socks-port", cfg.Config.SocksPort)
-	} else {
-		deleteKeys(rootMap, "socks-port")
-	}
+	putPort("mixed-port", cfg.Config.MixedPort)
+	putPort("port", cfg.Config.Port)
+	putPort("socks-port", cfg.Config.SocksPort)
 
 	if cfg.Config.ExternalController != "" {
 		putTop("external-controller", cfg.Config.ExternalController)
 	}
 
 	putTop("external-controller-pipe", domain.IPCNamedPipe)
-	
 	putTop("secret", cfg.Config.Secret)
+
 	if cfg.Config.ExternalUI != "" {
 		putTop("external-ui", cfg.Config.ExternalUI)
 	}
@@ -167,7 +155,8 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 		putTop("external-ui-name", cfg.Config.ExternalUIName)
 	}
 
-	putTop("external-controller-cors", buildCORSNode(cfg.Config.ExternalControllerCors.AllowPrivateNetwork, cfg.Config.ExternalControllerCors.AllowOrigins))
+	putTop("external-controller-cors", buildCORSNode(cfg.Config.ExternalControllerCors))
+
 	tunDevice, tunTopNodes := patchTunNode(rootMap, cfg.Config.Tun.Enable)
 	if len(tunTopNodes) > 0 {
 		topNodes = append(topNodes, tunTopNodes...)
@@ -189,16 +178,24 @@ func ComposeRuntimeYAML(cfg domain.TrayConfig, sourceYAML []byte) (*ComposeResul
 	}, nil
 }
 
+func encodeKV(key string, val any) (*yaml.Node, *yaml.Node) {
+	k := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
+	if node, ok := val.(*yaml.Node); ok {
+		return k, node
+	}
+	var v yaml.Node
+	_ = v.Encode(val)
+	return k, &v
+}
+
 func buildGeoXURLNode(geox domain.GeoXURLConfig) *yaml.Node {
 	node := &yaml.Node{Kind: yaml.MappingNode}
 	appendPair := func(key, val string) {
 		if val == "" {
 			return
 		}
-		k := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
-		var v yaml.Node
-		_ = v.Encode(val)
-		node.Content = append(node.Content, k, &v)
+		k, v := encodeKV(key, val)
+		node.Content = append(node.Content, k, v)
 	}
 
 	appendPair("mmdb", geox.MMDB)
@@ -212,19 +209,13 @@ func buildGeoXURLNode(geox domain.GeoXURLConfig) *yaml.Node {
 	return node
 }
 
-func buildCORSNode(allowPrivate bool, allowOrigins []string) *yaml.Node {
-	corsNode := &yaml.Node{Kind: yaml.MappingNode}
-
-	k1 := &yaml.Node{Kind: yaml.ScalarNode, Value: "allow-private-network"}
-	var v1 yaml.Node
-	_ = v1.Encode(allowPrivate)
-
-	k2 := &yaml.Node{Kind: yaml.ScalarNode, Value: "allow-origins"}
-	var v2 yaml.Node
-	_ = v2.Encode(allowOrigins)
-
-	corsNode.Content = append(corsNode.Content, k1, &v1, k2, &v2)
-	return corsNode
+func buildCORSNode(cors domain.CorsConfig) *yaml.Node {
+	k1, v1 := encodeKV("allow-private-network", cors.AllowPrivateNetwork)
+	k2, v2 := encodeKV("allow-origins", cors.AllowOrigins)
+	return &yaml.Node{
+		Kind:    yaml.MappingNode,
+		Content: []*yaml.Node{k1, v1, k2, v2},
+	}
 }
 
 func patchTunNode(rootMap *yaml.Node, enable bool) (tunDevice string, extraTop []*yaml.Node) {
@@ -234,6 +225,8 @@ func patchTunNode(rootMap *yaml.Node, enable bool) (tunDevice string, extraTop [
 			lastIdx = i
 		}
 	}
+
+	ek, ev := encodeKV("enable", enable)
 
 	if lastIdx >= 0 && rootMap.Content[lastIdx+1].Kind == yaml.MappingNode {
 		tunV := rootMap.Content[lastIdx+1]
@@ -253,22 +246,16 @@ func patchTunNode(rootMap *yaml.Node, enable bool) (tunDevice string, extraTop [
 		}
 
 		deleteKeys(tunV, "enable")
-		ek := &yaml.Node{Kind: yaml.ScalarNode, Value: "enable"}
-		var ev yaml.Node
-		_ = ev.Encode(enable)
-		tunV.Content = append([]*yaml.Node{ek, &ev}, tunV.Content...)
+		tunV.Content = append([]*yaml.Node{ek, ev}, tunV.Content...)
 		return tunDevice, nil
 	}
 
 	deleteKeys(rootMap, "tun")
 
-	tunK := &yaml.Node{Kind: yaml.ScalarNode, Value: "tun"}
-	tunV := &yaml.Node{Kind: yaml.MappingNode}
-	ek := &yaml.Node{Kind: yaml.ScalarNode, Value: "enable"}
-	var ev yaml.Node
-	_ = ev.Encode(enable)
-	tunV.Content = []*yaml.Node{ek, &ev}
-
+	tunK, tunV := encodeKV("tun", &yaml.Node{
+		Kind:    yaml.MappingNode,
+		Content: []*yaml.Node{ek, ev},
+	})
 	return domain.DefaultTunDevice, []*yaml.Node{tunK, tunV}
 }
 
@@ -299,21 +286,20 @@ func clearComments(node *yaml.Node) {
 	}
 }
 
-func findKey(node *yaml.Node, key string) (int, *yaml.Node) {
+func findKey(node *yaml.Node, key string) *yaml.Node {
 	if node == nil || node.Kind != yaml.MappingNode {
-		return -1, nil
+		return nil
 	}
 	for i := 0; i < len(node.Content); i += 2 {
 		if node.Content[i].Value == key {
-			return i + 1, node.Content[i+1]
+			return node.Content[i+1]
 		}
 	}
-	return -1, nil
+	return nil
 }
 
 func getString(node *yaml.Node, key string) string {
-	_, v := findKey(node, key)
-	if v != nil && v.Kind == yaml.ScalarNode {
+	if v := findKey(node, key); v != nil && v.Kind == yaml.ScalarNode {
 		return v.Value
 	}
 	return ""
