@@ -135,6 +135,13 @@ func (m *Manager) GetConfig() domain.TrayConfig {
 	return m.data.Clone()
 }
 
+func (m *Manager) EffectiveSystemProxyPortStr() string {
+	m.mu.RLock()
+	port, _ := m.data.EffectiveSystemProxyPortStr()
+	m.mu.RUnlock()
+	return port
+}
+
 func (m *Manager) TryUpdate(updater func(cfg *domain.TrayConfig) bool) bool {
 	m.ioMu.Lock()
 	defer m.ioMu.Unlock()
