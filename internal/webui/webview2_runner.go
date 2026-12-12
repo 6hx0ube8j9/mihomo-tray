@@ -172,7 +172,6 @@ func (m *Manager) launchWebView2(cfg Config, cacheRoot, finalURL string, abortCh
 		}
 
 		w.Run()
-		adapter.destroyed.Store(true)
 	}()
 
 	initTimer := time.NewTimer(webviewInitTimeout)
