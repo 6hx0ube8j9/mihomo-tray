@@ -137,13 +137,12 @@ func DefaultTrayConfig() TrayConfig {
 }
 
 func (c TrayConfig) Clone() TrayConfig {
-	out := c
-	out.Config.ExternalControllerCors.AllowOrigins = slices.Clone(c.Config.ExternalControllerCors.AllowOrigins)
-	out.Profiles.Items = slices.Clone(c.Profiles.Items)
-	for i := range out.Profiles.Items {
-		out.Profiles.Items[i] = out.Profiles.Items[i].Clone()
+	c.Config.ExternalControllerCors.AllowOrigins = slices.Clone(c.Config.ExternalControllerCors.AllowOrigins)
+	c.Profiles.Items = slices.Clone(c.Profiles.Items)
+	for i := range c.Profiles.Items {
+		c.Profiles.Items[i] = c.Profiles.Items[i].Clone()
 	}
-	return out
+	return c
 }
 
 func (c TrayConfig) EffectiveSystemProxyPort() (int, bool) {
@@ -219,19 +218,15 @@ func (p ProfileItem) IsUpdateDue() bool {
 func GenerateSecret() string {
 	b := make([]byte, (DefaultSecretLength+1)/2)
 	if _, err := rand.Read(b); err != nil {
-		return "FallbackSecureSecret"
+		panic(err)
 	}
 	return hex.EncodeToString(b)[:DefaultSecretLength]
 }
 
 // IsValidSecret reports whether s contains only printable ASCII characters without spaces (33-126).
 func IsValidSecret(s string) bool {
-	if s == "" {
-		return true
-	}
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 33 || c > 126 {
+		if s[i] < 33 || s[i] > 126 {
 			return false
 		}
 	}
