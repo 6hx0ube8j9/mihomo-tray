@@ -82,8 +82,12 @@ type ProbeResult struct {
 	Diff           KernelDiff
 }
 
+func (p *KernelProbe) canPoll() bool {
+	return !p.st.IsExiting() && !p.st.IsActionBusy() && p.st.GetPhase() == state.PhaseRunning
+}
+
 func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
-	if p.st.IsExiting() || p.st.IsActionBusy() || p.st.GetPhase() != state.PhaseRunning {
+	if !p.canPoll() {
 		return ProbeResult{}
 	}
 
@@ -91,15 +95,11 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	defer cancel()
 
 	resp, err := p.api.GetKernelStatus(qCtx)
-	if err != nil || resp == nil {
+	if err != nil || resp == nil || !p.canPoll() {
 		return ProbeResult{}
 	}
 
-	if p.st.IsExiting() || p.st.IsActionBusy() || p.st.GetPhase() != state.PhaseRunning {
-		return ProbeResult{}
-	}
-
-	res := ProbeResult{}
+	var res ProbeResult
 
 	targetDev := resp.Tun.Device
 	if targetDev == "" {
@@ -126,62 +126,43 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 		res.Changed = true
 	}
 
-	tunRollback, reason, tunEnableDiff, tunChanged := p.reconcileTunStatus(wantTun, resp.Tun.Enable, resp.Tun.Device, targetDev, realAlive)
-	if tunRollback {
-		res.TunRollback = true
-		res.RollbackReason = reason
-		res.Changed = true
-	}
-	if tunChanged {
-		res.Changed = true
-	}
-	if tunEnableDiff != nil {
-		res.Diff.TunEnable = tunEnableDiff
-	}
+	p.reconcileTunStatus(&res, resp, wantTun, targetDev, realAlive)
 
 	if resp.Mode != "" && resp.Mode != cfg.Config.Mode {
 		slog.Debug("内核路由模式更新", "from", cfg.Config.Mode, "to", resp.Mode)
 		m := resp.Mode
 		res.Diff.Mode = &m
-		res.Changed = true
 	}
 
 	if resp.LogLevel != "" && resp.LogLevel != cfg.Config.LogLevel {
 		l := resp.LogLevel
 		res.Diff.LogLevel = &l
-		res.Changed = true
 	}
 
-	if cfg.Config.UnifiedDelay != resp.UnifiedDelay {
-		u := resp.UnifiedDelay
-		res.Diff.UnifiedDelay = &u
-		res.Changed = true
+	if resp.UnifiedDelay != nil && *resp.UnifiedDelay != cfg.Config.UnifiedDelay {
+		res.Diff.UnifiedDelay = resp.UnifiedDelay
 	}
 
-	if resp.AllowLan != cfg.Config.AllowLan {
-		slog.Debug("内核局域网代理更新", "from", cfg.Config.AllowLan, "to", resp.AllowLan)
-		a := resp.AllowLan
-		res.Diff.AllowLan = &a
-		res.Changed = true
+	if resp.AllowLan != nil && *resp.AllowLan != cfg.Config.AllowLan {
+		slog.Debug("内核局域网代理更新", "from", cfg.Config.AllowLan, "to", *resp.AllowLan)
+		res.Diff.AllowLan = resp.AllowLan
 	}
 
-	if cfg.Config.MixedPort != resp.MixedPort {
-		mp := resp.MixedPort
-		res.Diff.MixedPort = &mp
-		res.Changed = true
+	if resp.MixedPort != nil && *resp.MixedPort != cfg.Config.MixedPort {
+		res.Diff.MixedPort = resp.MixedPort
 		res.PortChanged = true
 	}
 
-	if cfg.Config.Port != resp.Port {
-		pt := resp.Port
-		res.Diff.Port = &pt
-		res.Changed = true
+	if resp.Port != nil && *resp.Port != cfg.Config.Port {
+		res.Diff.Port = resp.Port
 		res.PortChanged = true
 	}
 
-	if cfg.Config.SocksPort != resp.SocksPort {
-		sp := resp.SocksPort
-		res.Diff.SocksPort = &sp
+	if resp.SocksPort != nil && *resp.SocksPort != cfg.Config.SocksPort {
+		res.Diff.SocksPort = resp.SocksPort
+	}
+
+	if res.Diff.HasChanges() {
 		res.Changed = true
 	}
 
@@ -189,65 +170,68 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 }
 
 func (p *KernelProbe) reconcileTunStatus(
-	wantTun, kernelEnable bool,
-	kernelDevice, targetDev string,
+	res *ProbeResult,
+	resp *core.KernelStatus,
+	wantTun bool,
+	targetDev string,
 	realAlive bool,
-) (rollback bool, reason string, tunDiff *bool, changed bool) {
+) {
 	if !sys.IsAdmin() {
-		return false, "", nil, false
+		return
 	}
 
-	bTrue, bFalse := true, false
-
-	if wantTun {
-		if kernelEnable && realAlive {
-			p.tunDropWarned = false
-			if p.st.IsTunStarting() {
-				p.st.ClearTunStarting()
-				slog.Info("TUN 模式已就绪", "device", targetDev)
-				return false, "", nil, true
-			}
-			return false, "", nil, false
-		}
-
-		if p.st.IsTunStartingTimedOut() {
-			p.tunDropWarned = false
-			return true, "启动超时 (20s)", nil, true
-		}
-
-		if p.st.IsTunStarting() {
-			p.tunDropWarned = false
-			if !kernelEnable && kernelDevice != "" && realAlive {
-				return true, fmt.Sprintf("虚拟网卡 %s 已被其他程序占用", targetDev), nil, true
-			}
-			return false, "", nil, false
-		}
-
-		if !kernelEnable && !realAlive {
-			p.tunDropWarned = false
-			slog.Info("外部已关闭 TUN，同步状态", "device", targetDev)
+	if !wantTun {
+		p.tunDropWarned = false
+		if resp.Tun.Enable && realAlive {
+			slog.Info("外部已开启 TUN，同步状态", "device", targetDev)
+			p.st.ClearTunStarting()
 			p.st.ClearTunLost()
-			return false, "", &bFalse, true
+			v := true
+			res.Diff.TunEnable = &v
 		}
-
-		if kernelEnable && !realAlive {
-			if !p.st.IsTunDropDebouncing() && !p.tunDropWarned {
-				p.tunDropWarned = true
-				slog.Warn("TUN 虚拟网卡掉线", "device", targetDev)
-				return false, "", nil, true
-			}
-		}
-
-		return false, "", nil, false
+		return
 	}
 
-	p.tunDropWarned = false
-	if kernelEnable && realAlive {
-		slog.Info("外部已开启 TUN，同步状态", "device", targetDev)
-		p.st.ClearTunStarting()
+	if resp.Tun.Enable && realAlive {
+		p.tunDropWarned = false
+		if p.st.IsTunStarting() {
+			p.st.ClearTunStarting()
+			slog.Info("TUN 模式已就绪", "device", targetDev)
+			res.Changed = true
+		}
+		return
+	}
+
+	if p.st.IsTunStartingTimedOut() {
+		p.tunDropWarned = false
+		res.TunRollback = true
+		res.RollbackReason = "启动超时 (20s)"
+		res.Changed = true
+		return
+	}
+
+	if p.st.IsTunStarting() {
+		p.tunDropWarned = false
+		if !resp.Tun.Enable && resp.Tun.Device != "" && realAlive {
+			res.TunRollback = true
+			res.RollbackReason = fmt.Sprintf("虚拟网卡 %s 已被其他程序占用", targetDev)
+			res.Changed = true
+		}
+		return
+	}
+
+	if !resp.Tun.Enable && !realAlive {
+		p.tunDropWarned = false
+		slog.Info("外部已关闭 TUN，同步状态", "device", targetDev)
 		p.st.ClearTunLost()
-		return false, "", &bTrue, true
+		v := false
+		res.Diff.TunEnable = &v
+		return
 	}
 
-	return false, "", nil, false
+	if resp.Tun.Enable && !realAlive && !p.st.IsTunDropDebouncing() && !p.tunDropWarned {
+		p.tunDropWarned = true
+		slog.Warn("TUN 虚拟网卡掉线", "device", targetDev)
+		res.Changed = true
+	}
 }
