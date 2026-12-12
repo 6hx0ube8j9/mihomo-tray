@@ -297,25 +297,20 @@ func (m *Manager) launchBrowserMode(cfg Config, customEnabled bool, customPath s
 }
 
 func (m *Manager) launchWebViewMode(cfg Config, abortCh <-chan struct{}) error {
-	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
-	if err != nil {
-		return fmt.Errorf("WebView2 缓存目录不可写: %w", err)
-	}
-
 	const sig = domain.WebOpenModeWebView
 	if m.tryReuseWindow(sig) {
 		return nil
+	}
+
+	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
+	if err != nil {
+		return fmt.Errorf("WebView2 缓存目录不可写: %w", err)
 	}
 
 	return m.startWebViewWindow(cfg, cacheRoot, sig, sig, abortCh)
 }
 
 func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath string, abortCh <-chan struct{}) error {
-	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
-	if err != nil {
-		return fmt.Errorf("App 模式缓存目录不可写: %w", err)
-	}
-
 	browserPath, dirName, err := resolveAppBrowser(cfg.BaseDir, customEnabled, customPath)
 	if err != nil {
 		return err
@@ -326,10 +321,20 @@ func (m *Manager) launchAppMode(cfg Config, customEnabled bool, customPath strin
 		return nil
 	}
 
+	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
+	if err != nil {
+		return fmt.Errorf("App 模式缓存目录不可写: %w", err)
+	}
+
 	return m.startChromiumWindow(cfg, cacheRoot, browserPath, dirName, sig, sig, abortCh)
 }
 
 func (m *Manager) launchAutoMode(cfg Config, abortCh <-chan struct{}) error {
+	const sig = domain.WebOpenModeAuto
+	if m.tryReuseWindow(sig) {
+		return nil
+	}
+
 	cacheRoot, err := m.cache.resolveRoot(cfg.BaseDir)
 	if err != nil {
 		if isAborted(abortCh) {
@@ -337,11 +342,6 @@ func (m *Manager) launchAutoMode(cfg Config, abortCh <-chan struct{}) error {
 		}
 		slog.Warn("缓存目录不可写，改用系统浏览器", "err", err)
 		return m.launchSystemBrowser(cfg)
-	}
-
-	const sig = domain.WebOpenModeAuto
-	if m.tryReuseWindow(sig) {
-		return nil
 	}
 
 	err = m.startWebViewWindow(cfg, cacheRoot, sig, domain.WebOpenModeWebView, abortCh)
