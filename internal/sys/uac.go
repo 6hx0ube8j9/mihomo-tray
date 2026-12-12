@@ -4,17 +4,22 @@ package sys
 
 import (
 	"errors"
+	"sync"
 
 	"golang.org/x/sys/windows"
 )
 
-func IsAdmin() bool {
+var isAdminOnce = sync.OnceValue(func() bool {
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &token); err != nil {
 		return false
 	}
 	defer token.Close()
 	return token.IsElevated()
+})
+
+func IsAdmin() bool {
+	return isAdminOnce()
 }
 
 func IsUserCancelled(err error) bool {
