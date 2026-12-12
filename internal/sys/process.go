@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"sync"
 	"time"
 	"unsafe"
@@ -272,4 +273,11 @@ func IsSystemShuttingDown() bool {
 	const SM_SHUTTINGDOWN = 0x2000
 	r, _, _ := procGetSystemMetrics.Call(SM_SHUTTINGDOWN)
 	return r != 0
+}
+
+func IsInvalidExecutableError(err error) bool {
+	return errors.Is(err, syscall.Errno(windows.ERROR_BAD_EXE_FORMAT)) ||
+		errors.Is(err, syscall.Errno(windows.ERROR_EXE_MACHINE_TYPE_MISMATCH)) ||
+		errors.Is(err, windows.ERROR_BAD_EXE_FORMAT) ||
+		errors.Is(err, windows.ERROR_EXE_MACHINE_TYPE_MISMATCH)
 }
