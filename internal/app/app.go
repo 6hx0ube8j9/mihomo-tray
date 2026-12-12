@@ -55,14 +55,11 @@ func NewApplication(cm *config.Manager, st *state.RuntimeState) *Application {
 	kernel := core.NewKernelManager(cm.BaseDir(), api)
 
 	app := &Application{
-		Cfg:    cm,
-		State:  st,
-		Kernel: kernel,
-		API:    api,
-		WebUI: webui.NewManager(func() string {
-			port, _ := cm.GetConfig().EffectiveSystemProxyPortStr()
-			return port
-		}),
+		Cfg:             cm,
+		State:           st,
+		Kernel:          kernel,
+		API:             api,
+		WebUI:           webui.NewManager(cm.EffectiveSystemProxyPortStr),
 		kernelEventCh:   make(chan core.KernelEvent, 10),
 		tunEventCh:      make(chan struct{}, 1),
 		proxyStatusCh:   make(chan sys.ProxyStatus, 5),
