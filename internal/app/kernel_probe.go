@@ -79,15 +79,24 @@ type ProbeResult struct {
 	PortChanged    bool
 	TunRollback    bool
 	RollbackReason string
+	ActionGen      uint64
 	Diff           KernelDiff
 }
 
-func (p *KernelProbe) canPoll() bool {
-	return !p.st.IsExiting() && !p.st.IsActionBusy() && p.st.GetPhase() == state.PhaseRunning
+func (p *KernelProbe) pollGuard() (uint64, bool) {
+	if p.st.IsExiting() || p.st.GetPhase() != state.PhaseRunning {
+		return 0, false
+	}
+	action, gen := p.st.ActionSnapshot()
+	if action != state.ActionNone {
+		return 0, false
+	}
+	return gen, true
 }
 
 func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
-	if !p.canPoll() {
+	genBefore, ok := p.pollGuard()
+	if !ok {
 		return ProbeResult{}
 	}
 
@@ -95,11 +104,14 @@ func (p *KernelProbe) PollStatus(ctx context.Context) ProbeResult {
 	defer cancel()
 
 	resp, err := p.api.GetKernelStatus(qCtx)
-	if err != nil || resp == nil || !p.canPoll() {
+	if err != nil || resp == nil {
+		return ProbeResult{}
+	}
+	if genAfter, ok := p.pollGuard(); !ok || genAfter != genBefore {
 		return ProbeResult{}
 	}
 
-	var res ProbeResult
+	res := ProbeResult{ActionGen: genBefore}
 
 	targetDev := resp.Tun.Device
 	if targetDev == "" {
