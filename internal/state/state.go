@@ -161,6 +161,13 @@ func (r *RuntimeState) CurrentAction() KernelAction {
 	return action
 }
 
+func (r *RuntimeState) ActionSnapshot() (KernelAction, uint64) {
+	r.actionMu.RLock()
+	action, gen := r.currentAction, r.actionGen
+	r.actionMu.RUnlock()
+	return action, gen
+}
+
 func (r *RuntimeState) ActionVisualState() (isBusy bool, pendingProfile string) {
 	r.actionMu.RLock()
 	isBusy = r.currentAction != ActionNone
