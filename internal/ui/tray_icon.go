@@ -63,11 +63,25 @@ func newTrayIconController(ni *walk.NotifyIcon) *trayIconController {
 }
 
 func (c *trayIconController) setState(state domain.IconState) {
+	c.applyState(state, c.currentSize == 0)
+}
+
+func (c *trayIconController) refreshDPI() {
+	if c.disposed || c.lastState == iconStateUnset {
+		return
+	}
+	c.applyState(c.lastState, true)
+}
+
+func (c *trayIconController) applyState(state domain.IconState, checkDPI bool) {
 	if c.disposed || c.ni == nil || state < 0 || int(state) >= len(trayIconResourceIDs) {
 		return
 	}
 
-	targetSize := getSystemMetricSize()
+	targetSize := c.currentSize
+	if checkDPI || targetSize <= 0 {
+		targetSize = getSystemMetricSize()
+	}
 	if state == c.lastState && targetSize == c.currentSize && c.ni.Visible() {
 		return
 	}
@@ -121,13 +135,6 @@ func (c *trayIconController) setState(state domain.IconState) {
 
 	c.iconSetWarned = false
 	c.lastState = state
-}
-
-func (c *trayIconController) refreshDPI() {
-	if c.disposed || c.lastState == iconStateUnset {
-		return
-	}
-	c.setState(c.lastState)
 }
 
 func (c *trayIconController) dispose() {
