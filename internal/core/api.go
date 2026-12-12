@@ -21,20 +21,7 @@ const (
 	reloadAPITimeout   = 50 * time.Second
 )
 
-const (
-	apiKeyMixedPort = "mixed-port"
-	apiKeySocksPort = "socks-port"
-	apiKeyPort      = "port"
-	apiKeyMode      = "mode"
-	apiKeyAllowLan  = "allow-lan"
-	apiKeyTun       = "tun"
-	apiKeyTunEnable = "enable"
-	apiKeyTunDevice = "device"
-	apiKeyPayload   = "payload"
-)
-
 type APIClient struct {
-	pipePath   string
 	httpClient *http.Client
 }
 
@@ -63,7 +50,6 @@ func (e *APIError) Error() string {
 
 func NewAPIClient(pipePath string) *APIClient {
 	return &APIClient{
-		pipePath: pipePath,
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				Proxy: nil,
@@ -98,54 +84,41 @@ func (c *APIClient) Ping(ctx context.Context) error {
 	reqCtx, cancel := withDefaultTimeout(ctx, defaultAPITimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://localhost/version", nil)
-	if err != nil {
-		return err
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	_, _ = io.Copy(io.Discard, resp.Body)
-
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
-	}
-	return fmt.Errorf("http status %d", resp.StatusCode)
+	_, err := c.DoRequest(reqCtx, http.MethodGet, "/version", nil)
+	return err
 }
 
 func (c *APIClient) UpdatePorts(ctx context.Context, mixed, socks, httpPort int) error {
-	payload := map[string]any{
-		apiKeyMixedPort: mixed,
-		apiKeySocksPort: socks,
-		apiKeyPort:      httpPort,
-	}
-	return c.SyncConfigToKernel(ctx, payload)
-}
-
-func (c *APIClient) UpdateTun(ctx context.Context, enable bool, device string) error {
 	return c.SyncConfigToKernel(ctx, map[string]any{
-		apiKeyTun: buildTunPayload(enable, device),
+		"mixed-port": mixed,
+		"socks-port": socks,
+		"port":       httpPort,
 	})
 }
 
+func (c *APIClient) UpdateTun(ctx context.Context, enable bool, device string) error {
+	tun := map[string]any{"enable": enable}
+	if device != "" {
+		tun["device"] = device
+	}
+	return c.SyncConfigToKernel(ctx, map[string]any{"tun": tun})
+}
+
 func (c *APIClient) UpdateMode(ctx context.Context, mode string) error {
-	return c.SyncConfigToKernel(ctx, map[string]any{apiKeyMode: mode})
+	return c.SyncConfigToKernel(ctx, map[string]any{"mode": mode})
 }
 
 func (c *APIClient) UpdateAllowLan(ctx context.Context, enable bool) error {
-	return c.SyncConfigToKernel(ctx, map[string]any{apiKeyAllowLan: enable})
+	return c.SyncConfigToKernel(ctx, map[string]any{"allow-lan": enable})
 }
 
 func (c *APIClient) ForceReloadKernel(ctx context.Context, yamlPayload string) error {
 	reqCtx, cancel := withDefaultTimeout(ctx, reloadAPITimeout)
 	defer cancel()
 
-	payload := map[string]any{apiKeyPayload: yamlPayload}
-	_, err := c.DoRequest(reqCtx, http.MethodPut, "/configs?force=true", payload)
+	_, err := c.DoRequest(reqCtx, http.MethodPut, "/configs?force=true", map[string]any{
+		"payload": yamlPayload,
+	})
 	return err
 }
 
@@ -155,7 +128,7 @@ func (c *APIClient) RestartKernel(ctx context.Context) error {
 
 	_, err := c.DoRequest(reqCtx, http.MethodPost, "/restart", nil)
 	if err == nil {
-		c.httpClient.CloseIdleConnections()
+		c.CloseIdleConnections()
 	}
 	return err
 }
@@ -213,16 +186,7 @@ func (c *APIClient) DoRequest(ctx context.Context, method, path string, payload 
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusNoContent || resp.ContentLength == 0 {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return nil, nil
-		}
-		return nil, &APIError{StatusCode: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
-	}
-
-	limitReader := io.LimitReader(resp.Body, MaxAPIResponseSize)
-	body, err := io.ReadAll(limitReader)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxAPIResponseSize))
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -235,6 +199,9 @@ func (c *APIClient) DoRequest(ctx context.Context, method, path string, payload 
 		return nil, &APIError{StatusCode: resp.StatusCode, Message: errMsg}
 	}
 
+	if len(body) == 0 {
+		return nil, nil
+	}
 	return body, nil
 }
 
@@ -246,18 +213,10 @@ func parseAPIErrorMessage(body []byte) string {
 	var payload struct {
 		Message string `json:"message"`
 	}
-	if err := json.Unmarshal(body, &payload); err == nil && strings.TrimSpace(payload.Message) != "" {
-		return strings.TrimSpace(payload.Message)
+	if err := json.Unmarshal(body, &payload); err == nil {
+		if msg := strings.TrimSpace(payload.Message); msg != "" {
+			return msg
+		}
 	}
 	return trimmed
-}
-
-func buildTunPayload(enable bool, device string) map[string]any {
-	payload := map[string]any{
-		apiKeyTunEnable: enable,
-	}
-	if device != "" {
-		payload[apiKeyTunDevice] = device
-	}
-	return payload
 }
