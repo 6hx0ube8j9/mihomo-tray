@@ -56,11 +56,18 @@ func TestConfig(ctx context.Context, exePath, workDir string, yamlBytes []byte, 
 		slog.Warn("创建校验进程作业失败", "err", jobErr)
 	}
 
-	if err := cmd.Start(); err != nil {
+    if err := cmd.Start(); err != nil {
 		if job != nil {
 			_ = job.Close()
 		}
-		return fmt.Errorf("start validator: %w", err)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("%w: %w", ErrKernelNotFound, err)
+		case sys.IsInvalidExecutableError(err):
+			return fmt.Errorf("%w: %w", ErrKernelInvalid, err)
+		default:
+			return fmt.Errorf("start validator: %w", err)
+		}
 	}
 
 	if job != nil {
