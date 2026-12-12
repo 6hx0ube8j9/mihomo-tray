@@ -205,32 +205,37 @@ func (a *Application) eventLoop(ctx context.Context) {
 	tryPollAPI := func() {
 		res := a.Probe.PollStatus(ctx)
 
+		if res.TunRollback || res.Diff.HasChanges() {
+			if action, gen := a.State.ActionSnapshot(); action != state.ActionNone || gen != res.ActionGen {
+				return
+			}
+			a.Cfg.Update(func(c *domain.TrayConfig) {
+				if res.Diff.HasChanges() {
+					res.Diff.Apply(c)
+				}
+				if res.TunRollback {
+					c.Config.Tun.Enable = false
+				}
+			})
+		}
+
 		if res.TunRollback {
 			slog.Error("TUN 已回滚关闭", "reason", res.RollbackReason)
-			a.Cfg.Update(func(c *domain.TrayConfig) {
-				c.Config.Tun.Enable = false
-			})
 			a.State.ClearTunStarting()
 			a.State.ClearTunLost()
 			a.showNotice("TUN 模式已关闭", res.RollbackReason)
-		}
-
-		if res.Diff.HasChanges() {
-			a.Cfg.Update(func(c *domain.TrayConfig) {
-				res.Diff.Apply(c)
-			})
 		}
 
 		if res.PortChanged && a.Cfg.GetConfig().General.SystemProxy {
 			a.ProxyGuard.Sync()
 		}
 
-		if res.Changed || res.TunRollback {
+		if res.Changed {
 			a.Presenter.PushUIState()
 		}
 	}
 
-	adjustPollInterval := func() {
+	adjustPollInterval := func(forceReset bool) {
 		targetInterval := pollIdleInterval
 		if time.Since(lastUserAction) < pollIdleThreshold ||
 			a.State.IsTunStarting() ||
@@ -239,7 +244,7 @@ func (a *Application) eventLoop(ctx context.Context) {
 			targetInterval = pollActiveInterval
 		}
 
-		if targetInterval != currentInterval {
+		if forceReset || targetInterval != currentInterval {
 			currentInterval = targetInterval
 			ticker.Reset(currentInterval)
 		}
@@ -255,9 +260,9 @@ func (a *Application) eventLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 
-		case cmd := <-a.UICommandCh:
+        case cmd := <-a.UICommandCh:
 			lastUserAction = time.Now()
-			adjustPollInterval()
+			adjustPollInterval(false)
 			a.handleUICommand(ctx, cmd)
 
 		case event := <-a.kernelEventCh:
@@ -304,15 +309,14 @@ func (a *Application) eventLoop(ctx context.Context) {
 
 		case status := <-a.proxyStatusCh:
 			a.ProxyGuard.HandleStatusChange(ctx, status)
-			a.Presenter.PushUIState()
 
 		case <-ticker.C:
 			tryPollAPI()
-			adjustPollInterval()
+			adjustPollInterval(false)
 
 		case <-a.apiPollCh:
 			tryPollAPI()
-			adjustPollInterval()
+			adjustPollInterval(true)
 
 		case <-subTicker.C:
 			a.ProfileUpdater.Trigger(ctx)
