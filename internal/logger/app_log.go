@@ -16,7 +16,7 @@ import (
 
 const (
 	MaxAppLogSize = 1024 * 1024
-	sessionHeader = "[Session]"
+	sessionHeader = "======== Session ========"
 	levelSilent   = slog.Level(100)
 )
 
