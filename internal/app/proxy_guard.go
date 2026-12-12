@@ -100,6 +100,15 @@ func (g *ProxyGuard) Sync() {
 		return
 	}
 
+	if g.lastAppliedPort == portStr {
+		expectedServer := domain.LocalhostIP + ":" + portStr
+		if cur, err := sys.GetSystemProxy(); err == nil && cur.Enabled && cur.Matches(expectedServer) {
+			g.lastAutoHeal = time.Time{}
+			g.mu.Unlock()
+			return
+		}
+	}
+
 	if err := sys.EnableSystemProxy(portStr); err != nil {
 		g.mu.Unlock()
 		slog.Error("同步系统代理失败", "err", err)
