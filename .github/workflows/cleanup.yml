@@ -1,0 +1,29 @@
+name: One-time Cleanup
+on: workflow_dispatch
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CURRENT_RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Delete all other workflow runs
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.status == "completed") | .id' | tr -d '\r' > /tmp/run_ids.txt
+          wc -l /tmp/run_ids.txt
+          while read -r id; do
+            [ -z "$id" ] && continue
+            [ "$id" = "$CURRENT_RUN_ID" ] && continue
+            echo "Deleting run $id..."
+            gh api -X DELETE "repos/$GH_REPO/actions/runs/$id" || echo "Skipped $id"
+          done < /tmp/run_ids.txt
+      - name: Delete all caches
+        run: |
+          gh cache delete --all --succeed-on-no-caches --repo "$GH_REPO"
