@@ -1,0 +1,49 @@
+package core
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"mihomo-tray/internal/domain"
+	"mihomo-tray/internal/fsutil"
+)
+
+func PrepareRuntimeYAML(cfg domain.TrayConfig, relPath string, baseDir string) (*ComposeResult, error) {
+	var sourceBytes []byte
+	if relPath != "" {
+		sourcePath := filepath.Join(baseDir, filepath.FromSlash(relPath))
+		content, err := os.ReadFile(sourcePath)
+		if err != nil {
+			return nil, err
+		}
+		sourceBytes = content
+	}
+
+	return ComposeRuntimeYAML(cfg, sourceBytes)
+}
+
+func WriteRuntimeYAML(yamlBytes []byte, baseDir string) (string, bool, error) {
+	runtimeAbs := filepath.Join(baseDir, domain.RuntimeConfigName)
+	if existingContent, err := os.ReadFile(runtimeAbs); err == nil &&
+		bytes.Equal(bytes.TrimSpace(existingContent), bytes.TrimSpace(yamlBytes)) {
+		return runtimeAbs, true, nil
+	}
+
+	if err := fsutil.WriteAtomic(runtimeAbs, yamlBytes); err != nil {
+		return "", false, fmt.Errorf("写入运行时配置失败: %w", err)
+	}
+
+	return runtimeAbs, false, nil
+}
+
+func CleanupTempCheckFiles(baseDir string) {
+	matches, err := filepath.Glob(filepath.Join(baseDir, ".check-*.yaml"))
+	if err != nil {
+		return
+	}
+	for _, path := range matches {
+		_ = os.Remove(path)
+	}
+}

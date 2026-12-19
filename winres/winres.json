@@ -1,0 +1,49 @@
+{
+  "RT_GROUP_ICON": {
+    "#1": {
+      "0000": "icons/app.ico"
+    },
+    "#2": {
+      "0000": "icons/default.ico"
+    },
+    "#3": {
+      "0000": "icons/proxy.ico"
+    },
+    "#4": {
+      "0000": "icons/tun.ico"
+    },
+    "#5": {
+      "0000": "icons/error.ico"
+    },
+    "#6": {
+      "0000": "icons/stop.ico"
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": "app.manifest"
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "fixed": {
+          "file_version": "1.0.0.0",
+          "product_version": "1.0.0.0"
+        },
+        "info": {
+          "0409": {
+            "CompanyName": "Contributors",
+            "FileDescription": "Mihomo Tray",
+            "FileVersion": "1.0.0.0",
+            "InternalName": "mihomo-tray",
+            "LegalCopyright": "Copyright (c) 2026 Contributors",
+            "OriginalFilename": "mihomo-tray.exe",
+            "ProductName": "Mihomo Tray",
+            "ProductVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  }
+}

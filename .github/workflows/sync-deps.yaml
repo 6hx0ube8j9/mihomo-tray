@@ -1,0 +1,74 @@
+name: 04 - Sync Fork & go.sum
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_hash:
+        description: "Fork 库的新 Commit Hash 或分支名（如 main，留空则保持当前版本）"
+        required: false
+        type: string
+      upgrade_all:
+        description: "是否将其他所有依赖包升级到最新版本"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_MODULE: github.com/jchv/go-webview2
+  FORK_MODULE: github.com/6hx0ube8j9/go-webview2
+
+jobs:
+  sync-deps:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Setup SSH for Private Fork
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEPLOY_KEY }}
+
+      - name: Configure Git SSH Rewrite
+        run: |
+          REPO_PATH="${FORK_MODULE#github.com/}"
+          git config --global url."git@github.com:${REPO_PATH}".insteadOf "https://${FORK_MODULE}"
+
+      - name: Update go.mod & Regenerate go.sum
+        env:
+          GOPRIVATE: ${{ env.FORK_MODULE }}
+          COMMIT_HASH: ${{ inputs.commit_hash }}
+          UPGRADE_ALL: ${{ inputs.upgrade_all }}
+        run: |
+          HASH=$(echo "$COMMIT_HASH" | xargs)
+
+          if [ -n "$HASH" ]; then
+            go mod edit -replace="${UPSTREAM_MODULE}=${FORK_MODULE}@${HASH}"
+          fi
+
+          if [ "$UPGRADE_ALL" = "true" ]; then
+            go get -u ./...
+          fi
+
+          rm -f go.sum
+          go mod tidy
+
+      - name: Commit updated go.mod & go.sum
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add go.mod go.sum
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update dependencies and regenerate go.sum"
+            git push
+          fi
